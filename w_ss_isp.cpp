@@ -47,16 +47,16 @@
 #define W_SENSOR_GAIN_THRESHOLD_N2D_MI      (10648)
 #define W_SENSOR_GAIN_THRESHOLD_N2D_LO      (2897)
 
-#define W_LIGHT_VALUE_THRESHOLD_D2N_HI      (0)
-#define W_LIGHT_VALUE_THRESHOLD_D2N_MI      (0)
+#define W_LIGHT_VALUE_THRESHOLD_D2N_HI_AX   (0)
+#define W_LIGHT_VALUE_THRESHOLD_D2N_MI_AX   (0)
 #define W_LIGHT_VALUE_THRESHOLD_D2N_LO_AX   (21 << 10)
 #define W_LIGHT_VALUE_THRESHOLD_N2D_HI_AX   (16 << 10)
 #define W_LIGHT_VALUE_THRESHOLD_N2D_MI_AX   (20 << 10)
 #define W_LIGHT_VALUE_THRESHOLD_N2D_LO_AX   (42 << 10)
 
-#define W_AWB_VALUE_THRESHOLD_N2D_HI        (-100)
-#define W_AWB_VALUE_THRESHOLD_N2D_MI        (-100)
-#define W_AWB_VALUE_THRESHOLD_N2D_LO        (-100)
+#define W_AWB_SCORE_THRESHOLD_N2D_HI_AX     (-0.10)
+#define W_AWB_SCORE_THRESHOLD_N2D_MI_AX     (-0.10)
+#define W_AWB_SCORE_THRESHOLD_N2D_LO_AX     (-0.10)
 
 #define DST_IQ_BIN                          "/opt/sc4336p.bin"
 #define DST_IQ_BIN_WDR                      "/config/iqfile/sc4336p_wdr.bin"
@@ -82,6 +82,114 @@ AX_U32                      g_ptrDefaultContrast[16];
 AX_U8                       g_ptrDefaultSaturation[16];
 W_S32                       g_defaultWBRgain=-1;
 W_S32                       g_defaultWBBgain=-1;
+
+#define W_ISP_GAIN_STEP_NUM                     (16)
+#define W_ISP_AX_AWB_RATIO_SHIFT                (20)
+
+
+static W_S32 _W_ClampS32(W_S32 s32Val, W_S32 s32Min, W_S32 s32Max)
+{
+    if (s32Val < s32Min) {
+        return s32Min;
+    }
+    if (s32Val > s32Max) {
+        return s32Max;
+    }
+    return s32Val;
+}
+
+static AX_U16 _W_AxBrightnessFromUi(W_S32 s32Brightness)
+{
+    s32Brightness = _W_ClampS32(s32Brightness, 0, 100);
+    return (AX_U16)((s32Brightness * 256 + 25) / 50);
+}
+
+static W_U32 _W_UiBrightnessFromAx(AX_U16 u16Brightness)
+{
+    W_U32 u32Brightness = (u16Brightness * 50 + 128) / 256;
+    return u32Brightness > 100 ? 100 : u32Brightness;
+}
+
+static AX_S16 _W_AxContrastFromUi(W_S32 s32Contrast)
+{
+    s32Contrast = _W_ClampS32(s32Contrast, 0, 100);
+    return (AX_S16)((s32Contrast * 256 + 25) / 50);
+}
+
+static W_U32 _W_UiContrastFromAx(AX_S16 s16Contrast)
+{
+    W_S32 s32Contrast = ((W_S32)s16Contrast * 50 + 128) / 256;
+    if (s32Contrast < 0) {
+        s32Contrast = 0;
+    }
+    W_U32 u32Contrast = (W_U32)s32Contrast;
+    return u32Contrast > 100 ? 100 : u32Contrast;
+}
+
+static AX_U16 _W_AxSaturationFromLegacy(W_S32 s32Saturation)
+{
+    s32Saturation = _W_ClampS32(s32Saturation, 0, 127);
+    return (AX_U16)(s32Saturation * 128);
+}
+
+static W_U32 _W_UiSaturationFromAx(AX_U16 u16Saturation)
+{
+    W_U32 u32Legacy = u16Saturation / 128;
+    W_U32 u32Ui = (u32Legacy * 100) / 127;
+    return u32Ui > 100 ? 100 : u32Ui;
+}
+
+static W_S32 _W_LegacySaturationFromAx(AX_U16 u16Saturation)
+{
+    W_S32 s32Legacy = u16Saturation / 128;
+    return _W_ClampS32(s32Legacy, 0, 127);
+}
+
+static AX_U16 _W_AxSharpnessFromLegacy(W_S32 s32Sharpness)
+{
+    s32Sharpness = _W_ClampS32(s32Sharpness, 0, 1023);
+    return (AX_U16)s32Sharpness;
+}
+
+static W_S32 _W_LegacySharpnessFromAx(AX_U8 u8Sharpness)
+{
+    return _W_ClampS32((W_S32)u8Sharpness * 4, 0, 1023);
+}
+
+static AX_U16 _W_AxWbFromUi(W_S32 s32Gain)
+{
+    s32Gain = _W_ClampS32(s32Gain, 0, 255);
+    return (AX_U16)(s32Gain * 4);
+}
+
+static W_S32 _W_UiWbFromAx(AX_U16 u16Gain)
+{
+    return (W_S32)((u16Gain + 2) / 4);
+}
+
+static W_BOOL _W_AxAwbNightToDayScore(double *pdScore)
+{
+    AX_ISP_IQ_AWB_STATUS_T stAwbStatus;
+    AX_S32 s32Ret = AX_ISP_IQ_GetAwbStatus(0, &stAwbStatus);
+
+    if (pdScore) {
+        *pdScore = 0.0;
+    }
+
+    if (s32Ret != AX_SUCCESS) {
+        W_LOGE("AX_ISP_IQ_GetAwbStatus fail:0x%x\n", s32Ret);
+        return W_FALSE;
+    }
+
+    if (pdScore) {
+        double dRRatio = (double)stAwbStatus.tAlgoStatus.tFusionPoint.nRg / (double)(1 << W_ISP_AX_AWB_RATIO_SHIFT);
+        double dBRatio = (double)stAwbStatus.tAlgoStatus.tFusionPoint.nBg / (double)(1 << W_ISP_AX_AWB_RATIO_SHIFT);
+        *pdScore = (dRRatio - 1.0) + (dBRatio - 1.0);
+    }
+
+    return W_TRUE;
+}
+
 
 static W_S32 _W_TimeHMSToSec(const char *strHMS)
 {
@@ -203,7 +311,7 @@ static AX_S32 W_SS_ISP_GetGainIndex()
         W_LOGE("MI_ISP_AE_QueryExposureInfo fail:0x%x\n", s32Ret);
         return W_FALSE;
     }
-    AX_U32 u32ToalGain= stExpInfo.tExpStatus.nSysTotalGain;
+    AX_U32 u32ToalGain= stExpInfo.tExpStatus.nSnsTotalAGain;
     s32GainIndex=u32ToalGain/1024;
     if(s32GainIndex<1)
         s32GainIndex = 0;
@@ -223,6 +331,29 @@ static AX_S32 W_SS_ISP_GetGainIndex()
 
     return s32GainIndex;
 }
+
+static W_BOOL W_ISP_RefreshImageCurveByGain(W_ST_ISPCfg *pStIspCfg)
+{
+    if (!pStIspCfg) {
+        return W_FALSE;
+    }
+
+    if (W_SS_ISP_SetSharpness(pStIspCfg->s32Sharpness, pStIspCfg->s32Sharpness[0] == -1 ? 0 : W_ISP_GAIN_STEP_NUM) != W_TRUE) {
+        return W_FALSE;
+    }
+    if (W_SS_ISP_SetBrightness(pStIspCfg->s32Brightness, pStIspCfg->s32Brightness[0] == -1 ? 0 : W_ISP_GAIN_STEP_NUM) != W_TRUE) {
+        return W_FALSE;
+    }
+    if (W_SS_ISP_SetContrast(pStIspCfg->s32Contrast, pStIspCfg->s32Contrast[0] == -1 ? 0 : W_ISP_GAIN_STEP_NUM) != W_TRUE) {
+        return W_FALSE;
+    }
+    if (W_SS_ISP_SetSaturation(pStIspCfg->s32Saturation, pStIspCfg->s32Saturation[0] == -1 ? 0 : W_ISP_GAIN_STEP_NUM) != W_TRUE) {
+        return W_FALSE;
+    }
+
+    return W_TRUE;
+}
+
 //手动日夜模式切换控制
 static W_BOOL W_ISP_SetDayNightMode(W_U8 u8DayNightMode)
 {
@@ -254,7 +385,7 @@ static W_BOOL W_ISP_SetDayNightMode(W_U8 u8DayNightMode)
 static W_VOID* W_ISP_SoftDayNightSwitchTaskRoutine(W_VOID *pvArg)
 {
     W_SS_ISP_TASK_INFO_ST *pStIspHandler = (W_SS_ISP_TASK_INFO_ST *) pvArg;
-    AX_S32 s32LastGainIdx = -1; // 记录上一次的增益索引
+    AX_S32 s32LastGainIdx = -1;
     W_BOOL bFirstMode = W_TRUE;
     /* 0: Day, 1: Night */
     W_U8 u8LastMode = 0;
@@ -265,6 +396,7 @@ static W_VOID* W_ISP_SoftDayNightSwitchTaskRoutine(W_VOID *pvArg)
     AX_ISP_IQ_AE_STATUS_T stAeInfo;
     W_U32 u32SensorGainD2NThd=0, u32SensorGainN2DThd=0, u32SensorGainCur=0;
     W_U32 u32LightValueD2NThd=0, u32LightValueN2DThd=0, u32LightValueCur=0;
+    double dAWBN2DThd = 0.0, dAwbScore = 0.0;
 
 
     W_ISP_SetDayNightMode(1);
@@ -281,6 +413,8 @@ static W_VOID* W_ISP_SoftDayNightSwitchTaskRoutine(W_VOID *pvArg)
         pthread_mutex_lock(&pStIspHandler->taskMutex);
         stDNCfg = pStIspHandler->stDayNightConfig;
         pthread_mutex_unlock(&pStIspHandler->taskMutex);
+
+        u8CurrMode = u8LastMode;
 
         if (stDNCfg.s32SwitchMode == 1)//白天模式
         {
@@ -308,8 +442,9 @@ static W_VOID* W_ISP_SoftDayNightSwitchTaskRoutine(W_VOID *pvArg)
                 u32SensorGainD2NThd = W_SENSOR_GAIN_THRESHOLD_D2N_LO;
                 u32SensorGainN2DThd = W_SENSOR_GAIN_THRESHOLD_N2D_LO;
 
-                u32LightValueD2NThd = W_LIGHT_VALUE_THRESHOLD_D2N_LO;
-                u32LightValueN2DThd = W_LIGHT_VALUE_THRESHOLD_N2D_LO;
+                u32LightValueD2NThd = W_LIGHT_VALUE_THRESHOLD_D2N_LO_AX;
+                u32LightValueN2DThd = W_LIGHT_VALUE_THRESHOLD_N2D_LO_AX;
+                dAWBN2DThd = W_AWB_SCORE_THRESHOLD_N2D_LO_AX;
 
             }
             else if(stDNCfg.s32Sensitivity==1)
@@ -317,8 +452,9 @@ static W_VOID* W_ISP_SoftDayNightSwitchTaskRoutine(W_VOID *pvArg)
                 u32SensorGainD2NThd = W_SENSOR_GAIN_THRESHOLD_D2N_MI;
                 u32SensorGainN2DThd = W_SENSOR_GAIN_THRESHOLD_N2D_MI;
 
-                u32LightValueD2NThd = W_LIGHT_VALUE_THRESHOLD_D2N_MI;
-                u32LightValueN2DThd = W_LIGHT_VALUE_THRESHOLD_N2D_MI;
+                u32LightValueD2NThd = W_LIGHT_VALUE_THRESHOLD_D2N_MI_AX;
+                u32LightValueN2DThd = W_LIGHT_VALUE_THRESHOLD_N2D_MI_AX;
+                dAWBN2DThd = W_AWB_SCORE_THRESHOLD_N2D_MI_AX;
 
             }
             else
@@ -326,13 +462,14 @@ static W_VOID* W_ISP_SoftDayNightSwitchTaskRoutine(W_VOID *pvArg)
                 u32SensorGainD2NThd = W_SENSOR_GAIN_THRESHOLD_D2N_HI;
                 u32SensorGainN2DThd = W_SENSOR_GAIN_THRESHOLD_N2D_HI;
 
-                u32LightValueD2NThd = W_LIGHT_VALUE_THRESHOLD_D2N_HI;
-                u32LightValueN2DThd = W_LIGHT_VALUE_THRESHOLD_N2D_HI;
+                u32LightValueD2NThd = W_LIGHT_VALUE_THRESHOLD_D2N_HI_AX;
+                u32LightValueN2DThd = W_LIGHT_VALUE_THRESHOLD_N2D_HI_AX;
+                dAWBN2DThd = W_AWB_SCORE_THRESHOLD_N2D_HI_AX;
 
             }
             if(AX_SUCCESS == AX_ISP_IQ_GetAeStatus(0, &stAeInfo))
             {
-                u32SensorGainCur = stAeInfo.tExpStatus.nSysTotalGain;
+                u32SensorGainCur = stAeInfo.tExpStatus.nSnsTotalAGain;
                 u32LightValueCur = stAeInfo.tAlgStatus.nLux;
                 if (u8CurrMode == 0) /* 日转夜评估 */
                 {
@@ -345,7 +482,10 @@ static W_VOID* W_ISP_SoftDayNightSwitchTaskRoutine(W_VOID *pvArg)
                 }
                 else if( u8CurrMode == 1) /* 夜转日评估 */
                 {
-                     if ((u32SensorGainCur <= u32SensorGainN2DThd) && (u32LightValueCur >= u32LightValueN2DThd)) {
+                     if ((u32SensorGainCur <= u32SensorGainN2DThd) &&
+                         (u32LightValueCur >= u32LightValueN2DThd) &&
+                         (_W_AxAwbNightToDayScore(&dAwbScore) == W_TRUE) &&
+                         (dAwbScore <= dAWBN2DThd)) {
                         count_below_threshold++;
                         count_above_threshold = 0;
                     } else {
@@ -356,20 +496,25 @@ static W_VOID* W_ISP_SoftDayNightSwitchTaskRoutine(W_VOID *pvArg)
                 if (count_above_threshold >= 3) u8CurrMode = 1;
                 if (count_below_threshold >= 3) u8CurrMode = 0;
             }
+            else
+            {
+                W_LOGE("AX_ISP_IQ_GetAeStatus fail.\n");
+            }
         }
 
         if (bFirstMode)
         {
-            bFirstMode = W_FALSE;
             W_ISP_SetDayNightMode(u8CurrMode);
             u8LastMode = u8CurrMode;
+            bFirstMode = W_FALSE;
         }
         else if(u8CurrMode != u8LastMode)
         {
-             W_LOGI("Switch to %s: GainCur %u (Thd %u), LuxCur %u (Thd %u)\n", 
+             W_LOGI("Switch to %s: GainCur %u (Thd %u), LuxCur %u (Thd %u), AwbScore %.4f (Thd %.4f)\n",
                     u8CurrMode ? "Night" : "Day", 
                     u32SensorGainCur, u8CurrMode ? u32SensorGainD2NThd : u32SensorGainN2DThd,
-                    u32LightValueCur, u8CurrMode ? u32LightValueD2NThd : u32LightValueN2DThd);
+                    u32LightValueCur, u8CurrMode ? u32LightValueD2NThd : u32LightValueN2DThd,
+                    dAwbScore, dAWBN2DThd);
 
             if(W_TRUE == W_ISP_SetDayNightMode(u8CurrMode))
             {
@@ -379,21 +524,13 @@ static W_VOID* W_ISP_SoftDayNightSwitchTaskRoutine(W_VOID *pvArg)
             count_below_threshold = 0;
         }
 
-        AX_S32 s32CurGainIdx=W_SS_ISP_GetGainIndex();
-         // 如果光线档位发生了变化，或者这是第一次运行
-        if (s32CurGainIdx != s32LastGainIdx || bFirstMode)
+        AX_S32 s32CurGainIdx = W_SS_ISP_GetGainIndex();
+        if (s32CurGainIdx >= 0 && s32CurGainIdx != s32LastGainIdx)
         {
             W_LOGI("Gain Index Changed: %d -> %d. Updating IQ parameters.\n", s32LastGainIdx, s32CurGainIdx);
 
             pthread_mutex_lock(&pStIspHandler->taskMutex);
-            
-            // 调用你改好的子函数。传入 num=1，它们会根据影子表里的值自动“拨动档位”
-            // 注意：dummy 数组不需要真实值，因为函数内部会去读影子表全局变量
-            W_S32 s32Dummy[16]; 
-            W_SS_ISP_SetSharpness(pStIspHandler->stIspConfig.s32Sharpness, 1);
-            W_SS_ISP_SetBrightness(pStIspHandler->stIspConfig.s32Brightness, 1);
-            W_SS_ISP_SetContrast(pStIspHandler->stIspConfig.s32Contrast, 1);
-            W_SS_ISP_SetSaturation(pStIspHandler->stIspConfig.s32Saturation, 1);
+            W_ISP_RefreshImageCurveByGain(&pStIspHandler->stIspConfig);
             pthread_mutex_unlock(&pStIspHandler->taskMutex);
 
             s32LastGainIdx = s32CurGainIdx;
