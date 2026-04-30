@@ -1,0 +1,1141 @@
+#include <string.h>
+#include "w_ss_cfg.h"
+#include "w_ss_isp.h"
+#include "w_log.h"
+#include "w_dev.h"
+
+#include "ax_base_type.h"
+#include "ax_isp_3a_api.h"
+#include "ax_isp_api.h"
+#include "ax_vin_api.h"
+#include "ax_ivps_api.h"
+#include "ax_sensor_struct.h"
+#include "ax_vin_api.h" 
+
+#include "ax_sys_api.h"
+#include "ax_venc_api.h"       // 如果需要直接调用底层 VENC
+#include "ax_isp_api.h"        // 如果需要直接调用底层 ISP
+#include "ax_ivps_api.h"
+#include "ax_ives_api.h"
+#include "ax_nt_ctrl_api.h"
+
+// #include "mi_isp_cus3a_api.h"
+// #include "mi_common_datatype.h"
+// #include "mi_isp_iq_datatype.h"
+// #include "mi_isp_ae_datatype.h"
+// #include "mi_isp_datatype.h"
+// #include "mi_isp_iq.h"
+// #include "mi_isp_ae.h"
+// #include "mi_isp_awb.h"
+// #include "mi_sensor.h"
+// #include "mi_sensor_datatype.h"
+// #include "st_common_isp.h"
+// #include "mi_iqserver.h"
+
+#include <pthread.h>
+#include <unistd.h>
+#include <fcntl.h>
+
+#if W_SS_ISP_ENABLE_IQ_SERVER
+
+#endif
+
+#define W_SENSOR_GAIN_THRESHOLD_D2N_HI      (130000)
+#define W_SENSOR_GAIN_THRESHOLD_D2N_MI      (93750)
+#define W_SENSOR_GAIN_THRESHOLD_D2N_LO      (10018)
+#define W_SENSOR_GAIN_THRESHOLD_N2D_HI      (14738)
+#define W_SENSOR_GAIN_THRESHOLD_N2D_MI      (10648)
+#define W_SENSOR_GAIN_THRESHOLD_N2D_LO      (2897)
+
+#define W_LIGHT_VALUE_THRESHOLD_D2N_HI      (0)
+#define W_LIGHT_VALUE_THRESHOLD_D2N_MI      (0)
+#define W_LIGHT_VALUE_THRESHOLD_D2N_LO_AX   (21 << 10)
+#define W_LIGHT_VALUE_THRESHOLD_N2D_HI_AX   (16 << 10)
+#define W_LIGHT_VALUE_THRESHOLD_N2D_MI_AX   (20 << 10)
+#define W_LIGHT_VALUE_THRESHOLD_N2D_LO_AX   (42 << 10)
+
+#define W_AWB_VALUE_THRESHOLD_N2D_HI        (-100)
+#define W_AWB_VALUE_THRESHOLD_N2D_MI        (-100)
+#define W_AWB_VALUE_THRESHOLD_N2D_LO        (-100)
+
+#define DST_IQ_BIN                          "/opt/sc4336p.bin"
+#define DST_IQ_BIN_WDR                      "/config/iqfile/sc4336p_wdr.bin"
+#define DST_IQ_BIN_VIVID                    "/config/iqfile/sc4336p_vivid.bin"
+#define DST_IQ_BIN_CUSTOME                  "/data/iqfile/sc4336p.bin"
+
+typedef struct W_SS_IspTaskInfo_s
+{
+    W_S32               ispBeatCntPre;
+    W_S32               ispBeatCntNow;
+    W_ST_ISPCfg         stIspConfig;
+    W_ST_DayNightCfg    stDayNightConfig;
+    pthread_t           pThread;
+    W_BOOL              bThreadExit;
+    pthread_mutex_t     taskMutex;
+}W_SS_ISP_TASK_INFO_ST;
+
+W_SS_ISP_TASK_INFO_ST       g_ispHandler;
+W_S8                        g_defaultImageIQ[64];
+AX_U16                      g_ptrDefaultSharpness[16];
+AX_U32                      g_ptrDefaultBrightness[16];
+AX_U32                      g_ptrDefaultContrast[16];
+AX_U8                       g_ptrDefaultSaturation[16];
+W_S32                       g_defaultWBRgain=-1;
+W_S32                       g_defaultWBBgain=-1;
+
+static W_S32 _W_TimeHMSToSec(const char *strHMS)
+{
+    int hour = 0, min = 0, sec = 0;
+
+    if (3 == sscanf(strHMS, "%d:%d:%d", &hour, &min, &sec)) {
+        return hour * 3600 + min * 60 + sec;
+    }
+    return -1;
+}
+
+static W_S32 _W_TimeNowHMSSec()
+{
+    time_t t_now;
+    time(&t_now);
+    struct tm *ptm_now = localtime(&t_now);
+
+    return ptm_now->tm_hour * 3600 + ptm_now->tm_min * 60 + ptm_now->tm_sec;
+}
+
+static W_BOOL W_ISP_IsNightTime(const W_ST_DayNightCfg *pstDNCfg)
+{
+    /*
+     as8BeginTime: "HH:MM:SS"
+     as8EndTime: "HH:MM:SS"
+     时间跨度可能跨天"22:00:00"~"08:00:00"，也可能不跨天"00:00:00"~"08:00:00"
+     判断当前时间是否在时间段内
+    */
+    W_S32 s32NowSec = _W_TimeNowHMSSec();
+    W_S32 s32BeginSec = _W_TimeHMSToSec(pstDNCfg->as8BeginTime);
+    W_S32 s32EndSec = _W_TimeHMSToSec(pstDNCfg->as8EndTime);
+    if (s32BeginSec < 0 || s32EndSec < 0) {
+        W_LOGE("invalid time format\n");
+        return W_FALSE;
+    }
+
+    if (s32BeginSec < s32EndSec) {
+        if (s32NowSec >= s32BeginSec && s32NowSec < s32EndSec) {
+            return W_TRUE;
+        }
+    } else {
+        if (s32NowSec >= s32BeginSec || s32NowSec < s32EndSec) {
+            return W_TRUE;
+        }
+    }
+
+    return W_FALSE;
+}
+
+// 控制摄像头的红外截止滤光片（IR-Cut）的切换
+static W_BOOL W_SS_ISP_IRCutOnOff(W_BOOL bOn)
+{
+    int retV1=-1, retV2=-1, retV3=-1;
+
+    if (0 != access("/sys/class/gpio/gpio26", F_OK)) {
+        system("echo 26 > /sys/class/gpio/export");
+    }
+    if (0 != access("/sys/class/gpio/gpio27", F_OK)) {
+        system("echo 27 > /sys/class/gpio/export");
+    }
+
+    if(bOn)
+    {
+        retV1 = system("echo high > /sys/class/gpio/gpio26/direction");
+        retV2 = system("echo low > /sys/class/gpio/gpio27/direction");
+        usleep(200*1000);
+        retV3 = system("echo low > /sys/class/gpio/gpio26/direction");
+    }
+    else
+    {
+        retV1 = system("echo low > /sys/class/gpio/gpio26/direction");
+        retV2 = system("echo high > /sys/class/gpio/gpio27/direction");
+        usleep(200*1000);
+        retV3 = system("echo low > /sys/class/gpio/gpio27/direction");
+    }
+
+    W_LOGI("retV1:%d, retV2:%d, retV3:%d\n", retV1, retV2, retV3);
+    return W_TRUE;
+}
+//控制红外补光灯（IR-LED）的开关
+static W_BOOL W_SS_ISP_RLEDOnOff(W_BOOL bOn)
+{
+    int retV1=-1, rLedGpioNo=25, s32Ret=W_SUCC;
+
+    W_S8 acGpioDir[64]={0}, acSysCmd[64]={0};
+
+    snprintf(acGpioDir, sizeof(acGpioDir)-1, "/sys/class/gpio/gpio%d", rLedGpioNo);
+
+    if (0 != access(acGpioDir, F_OK)) {
+        snprintf(acSysCmd, sizeof(acSysCmd)-1, "echo %d > /sys/class/gpio/export", rLedGpioNo);
+        system(acSysCmd);
+    }
+
+    if(bOn)
+    {
+        snprintf(acSysCmd, sizeof(acSysCmd), "echo high > /sys/class/gpio/gpio%d/direction", rLedGpioNo);
+    }
+    else
+    {
+        snprintf(acSysCmd, sizeof(acSysCmd), "echo low > /sys/class/gpio/gpio%d/direction", rLedGpioNo);
+    }
+    // 执行系统命令
+    if (system(acSysCmd) == 0)
+    {
+        return W_TRUE;
+    }
+
+    W_LOGE("Failed to control RLED GPIO %d\n", rLedGpioNo);
+    return W_FALSE;
+}
+static AX_S32 W_SS_ISP_GetGainIndex()
+{
+    AX_U32 u32GainTable[16]={1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768};
+    AX_S32 s32Ret = AX_FAILURE, s32GainIndex=0;
+    AX_ISP_IQ_AE_STATUS_T stExpInfo;
+    s32Ret = AX_ISP_IQ_GetAeStatus(0, &stExpInfo);
+    if(AX_SUCCESS != s32Ret)
+    {
+        W_LOGE("MI_ISP_AE_QueryExposureInfo fail:0x%x\n", s32Ret);
+        return W_FALSE;
+    }
+    AX_U32 u32ToalGain= stExpInfo.tExpStatus.nSysTotalGain;
+    s32GainIndex=u32ToalGain/1024;
+    if(s32GainIndex<1)
+        s32GainIndex = 0;
+    else if(s32GainIndex >= 32768)
+        s32GainIndex = 15;
+    else
+    {
+        for(int i=0; i< 16-1; i++)
+        {
+            if(u32GainTable[i]<=s32GainIndex && u32GainTable[i+1]>s32GainIndex)
+            {
+                s32GainIndex = i;
+                break;
+            }
+        }
+    }
+
+    return s32GainIndex;
+}
+//手动日夜模式切换控制
+static W_BOOL W_ISP_SetDayNightMode(W_U8 u8DayNightMode)
+{
+    W_BOOL bRet = W_FALSE, bRet1=W_FALSE, bRet2=W_FALSE;
+    AX_S32 s32Ret = AX_FAILURE;
+    AX_ISP_DAYNIGHT_MODE_E eDayNightMode;
+    if(0 == u8DayNightMode){
+        eDayNightMode=AX_DAYNIGHT_MODE_DAY;
+        s32Ret=AX_ISP_SetDayNightMode(0,eDayNightMode);
+        /* Day Mode */
+        bRet1=W_SS_ISP_IRCutOnOff(W_FALSE);
+        bRet2=W_SS_ISP_RLEDOnOff(W_FALSE);
+    }
+    else if(1 == u8DayNightMode){
+        eDayNightMode=AX_DAYNIGHT_MODE_NIGHT;
+        /* Night Mode */
+        s32Ret=AX_ISP_SetDayNightMode(0,eDayNightMode);
+        bRet1=W_SS_ISP_IRCutOnOff(W_TRUE);
+        bRet2=W_SS_ISP_RLEDOnOff(W_TRUE);
+    }
+
+    W_LOGI("color2GrayRet:%s, irCutRet:%s, RLedRet:%s\n", s32Ret==AX_SUCCESS?"SUCC":"FAIL", bRet1==W_TRUE?"SUCC":"FAIL", bRet2==W_TRUE?"SUCC:":"FAIL");
+    bRet = ((bRet1==W_TRUE)&&(bRet2==W_TRUE) && (s32Ret==AX_SUCCESS)) ? W_TRUE : W_FALSE;
+    return bRet;
+}
+
+
+//日夜模式切换控制线程
+static W_VOID* W_ISP_SoftDayNightSwitchTaskRoutine(W_VOID *pvArg)
+{
+    W_SS_ISP_TASK_INFO_ST *pStIspHandler = (W_SS_ISP_TASK_INFO_ST *) pvArg;
+    AX_S32 s32LastGainIdx = -1; // 记录上一次的增益索引
+    W_BOOL bFirstMode = W_TRUE;
+    /* 0: Day, 1: Night */
+    W_U8 u8LastMode = 0;
+    W_U8 u8CurrMode = 0;
+    int count_above_threshold = 0;
+    int count_below_threshold = 0;
+    W_ST_DayNightCfg    stDNCfg;
+    AX_ISP_IQ_AE_STATUS_T stAeInfo;
+    W_U32 u32SensorGainD2NThd=0, u32SensorGainN2DThd=0, u32SensorGainCur=0;
+    W_U32 u32LightValueD2NThd=0, u32LightValueN2DThd=0, u32LightValueCur=0;
+
+
+    W_ISP_SetDayNightMode(1);
+    u8LastMode = 1;
+    char acThreadName[64]={0};
+    snprintf(acThreadName, sizeof(acThreadName)-1, "DayNightSwitch");
+    pthread_setname_np(pthread_self(), acThreadName);
+
+    while (pStIspHandler->bThreadExit == W_FALSE)
+    {
+        pStIspHandler->ispBeatCntNow++;
+        usleep(2 * 1000 * 1000);
+
+        pthread_mutex_lock(&pStIspHandler->taskMutex);
+        stDNCfg = pStIspHandler->stDayNightConfig;
+        pthread_mutex_unlock(&pStIspHandler->taskMutex);
+
+        if (stDNCfg.s32SwitchMode == 1)//白天模式
+        {
+            u8CurrMode = 0;
+        }
+        else if (stDNCfg.s32SwitchMode == 2) //黑夜模式
+        {
+            u8CurrMode = 1;
+        }
+        else if (stDNCfg.s32SwitchMode == 3) // 定时黑夜模式
+        {
+            if (W_ISP_IsNightTime(&stDNCfg))
+            {
+                u8CurrMode = 1;
+            }
+            else
+            {
+                u8CurrMode = 0;
+            }
+        }
+        else    //自动
+        {
+            if(stDNCfg.s32Sensitivity==0)
+            {
+                u32SensorGainD2NThd = W_SENSOR_GAIN_THRESHOLD_D2N_LO;
+                u32SensorGainN2DThd = W_SENSOR_GAIN_THRESHOLD_N2D_LO;
+
+                u32LightValueD2NThd = W_LIGHT_VALUE_THRESHOLD_D2N_LO;
+                u32LightValueN2DThd = W_LIGHT_VALUE_THRESHOLD_N2D_LO;
+
+            }
+            else if(stDNCfg.s32Sensitivity==1)
+            {
+                u32SensorGainD2NThd = W_SENSOR_GAIN_THRESHOLD_D2N_MI;
+                u32SensorGainN2DThd = W_SENSOR_GAIN_THRESHOLD_N2D_MI;
+
+                u32LightValueD2NThd = W_LIGHT_VALUE_THRESHOLD_D2N_MI;
+                u32LightValueN2DThd = W_LIGHT_VALUE_THRESHOLD_N2D_MI;
+
+            }
+            else
+            {
+                u32SensorGainD2NThd = W_SENSOR_GAIN_THRESHOLD_D2N_HI;
+                u32SensorGainN2DThd = W_SENSOR_GAIN_THRESHOLD_N2D_HI;
+
+                u32LightValueD2NThd = W_LIGHT_VALUE_THRESHOLD_D2N_HI;
+                u32LightValueN2DThd = W_LIGHT_VALUE_THRESHOLD_N2D_HI;
+
+            }
+            if(AX_SUCCESS == AX_ISP_IQ_GetAeStatus(0, &stAeInfo))
+            {
+                u32SensorGainCur = stAeInfo.tExpStatus.nSysTotalGain;
+                u32LightValueCur = stAeInfo.tAlgStatus.nLux;
+                if (u8CurrMode == 0) /* 日转夜评估 */
+                {
+                    if ((u32SensorGainCur >= u32SensorGainD2NThd) && (u32LightValueCur <= u32LightValueD2NThd)) {
+                        count_above_threshold++;
+                        count_below_threshold = 0;
+                    } else {
+                        count_above_threshold = 0;
+                    }
+                }
+                else if( u8CurrMode == 1) /* 夜转日评估 */
+                {
+                     if ((u32SensorGainCur <= u32SensorGainN2DThd) && (u32LightValueCur >= u32LightValueN2DThd)) {
+                        count_below_threshold++;
+                        count_above_threshold = 0;
+                    } else {
+                        count_below_threshold = 0;
+                    }
+                }
+                 /* 判定最终模式 (连续 3 次检测生效) */
+                if (count_above_threshold >= 3) u8CurrMode = 1;
+                if (count_below_threshold >= 3) u8CurrMode = 0;
+            }
+        }
+
+        if (bFirstMode)
+        {
+            bFirstMode = W_FALSE;
+            W_ISP_SetDayNightMode(u8CurrMode);
+            u8LastMode = u8CurrMode;
+        }
+        else if(u8CurrMode != u8LastMode)
+        {
+             W_LOGI("Switch to %s: GainCur %u (Thd %u), LuxCur %u (Thd %u)\n", 
+                    u8CurrMode ? "Night" : "Day", 
+                    u32SensorGainCur, u8CurrMode ? u32SensorGainD2NThd : u32SensorGainN2DThd,
+                    u32LightValueCur, u8CurrMode ? u32LightValueD2NThd : u32LightValueN2DThd);
+
+            if(W_TRUE == W_ISP_SetDayNightMode(u8CurrMode))
+            {
+                u8LastMode = u8CurrMode;
+            }
+            count_above_threshold = 0;
+            count_below_threshold = 0;
+        }
+
+        AX_S32 s32CurGainIdx=W_SS_ISP_GetGainIndex();
+         // 如果光线档位发生了变化，或者这是第一次运行
+        if (s32CurGainIdx != s32LastGainIdx || bFirstMode)
+        {
+            W_LOGI("Gain Index Changed: %d -> %d. Updating IQ parameters.\n", s32LastGainIdx, s32CurGainIdx);
+
+            pthread_mutex_lock(&pStIspHandler->taskMutex);
+            
+            // 调用你改好的子函数。传入 num=1，它们会根据影子表里的值自动“拨动档位”
+            // 注意：dummy 数组不需要真实值，因为函数内部会去读影子表全局变量
+            W_S32 s32Dummy[16]; 
+            W_SS_ISP_SetSharpness(pStIspHandler->stIspConfig.s32Sharpness, 1);
+            W_SS_ISP_SetBrightness(pStIspHandler->stIspConfig.s32Brightness, 1);
+            W_SS_ISP_SetContrast(pStIspHandler->stIspConfig.s32Contrast, 1);
+            W_SS_ISP_SetSaturation(pStIspHandler->stIspConfig.s32Saturation, 1);
+            pthread_mutex_unlock(&pStIspHandler->taskMutex);
+
+            s32LastGainIdx = s32CurGainIdx;
+        }
+    }
+
+    W_LOGI("exit.\n");
+    pthread_exit(NULL);
+}
+//获取当前图像亮度的“增益等级”（Gain Index）
+
+//动态调整摄像头的锐度 根据当前环境的增益档位（Gain Index），按比例缩放整条锐度曲线。
+W_BOOL W_SS_ISP_SetSharpness(W_S32 *pS32Sharpness, W_S32 num)
+{
+    AX_ISP_IQ_SHARPEN_PARAM_T   stSharpness;
+    AX_S32 s32Ret = AX_FAILURE, s32GainIndex=0;
+    float fRatio=0, fSharpness=0, fSharpnessDef=0;
+
+    s32Ret = AX_ISP_IQ_GetSharpenParam(0, &stSharpness);
+    if(AX_SUCCESS != s32Ret)
+    {
+        W_LOGE("MI_ISP_IQ_GetSharpness fail:0x%x\n", s32Ret);
+        return W_FALSE;
+    }
+
+    if(num==0)  //恢复默认值
+    {
+        W_LOGI("Restore Sharpness to default shadow table.\n");   
+    }
+
+    else if(num==1) //设置当前gain对应的值
+    {
+        s32GainIndex = W_SS_ISP_GetGainIndex();
+        fSharpness = pS32Sharpness[0];
+        fSharpness *= 1023;
+        fSharpness /= 100;
+
+        fSharpnessDef = g_ptrDefaultSharpness[s32GainIndex];
+        fRatio = fSharpnessDef/fSharpness;
+
+        for(int i=0; i< 16; i++)
+        {
+            
+            fSharpnessDef = g_ptrDefaultSharpness[i];
+            float fNewval=(float)fSharpnessDef/fRatio;
+            g_ptrDefaultSharpness[i]= (AX_U16)(fNewval>1023?1023:fNewval);
+
+        }
+    }
+    else if(num == 16)  //设置所有gain对应的值(程序启动时)
+    {
+        for(int i=0; i< 16; i++)
+        {
+            g_ptrDefaultSharpness[i] = pS32Sharpness[i];
+        }
+    }
+    else
+    {
+        W_LOGE("invalid input num.\n");
+        return W_FALSE;
+    }
+
+    s32GainIndex=W_SS_ISP_GetGainIndex();
+    AX_U16 u16TargetGain=g_ptrDefaultSharpness[s32GainIndex];
+    stSharpness.tManualParam.nShpExtraGain = (AX_U8)(u16TargetGain / 4);
+
+    s32Ret = AX_ISP_IQ_SetSharpenParam(0, &stSharpness);
+
+    if(s32Ret == AX_SUCCESS)
+    {
+        for(int i=0; i< 16; i++)
+        {
+            pS32Sharpness[i] = g_ptrDefaultSharpness[i];
+        }
+        return W_TRUE;
+    }
+
+    return W_FALSE;
+}
+
+W_BOOL W_SS_ISP_GetSharpness(W_U32 *pU32Sharpness)
+{
+    AX_S32 s32GainIndex=0,s32Ret=AX_FAILURE;
+    AX_ISP_IQ_SHARPEN_PARAM_T   stSharpness;
+    s32Ret=AX_ISP_IQ_GetSharpenParam(0, &stSharpness);
+    if(s32Ret == AX_SUCCESS)
+    {
+        AX_U32 u32RawVal=(AX_U32)stSharpness.tManualParam.nShpExtraGain;
+        *pU32Sharpness=(u32RawVal*4*100)/1023;
+        if(*pU32Sharpness>100) *pU32Sharpness=100;
+
+        return W_TRUE;
+    }
+    W_LOGE("AX_ISP_IQ_GetSharpenParam fail: 0x%x\n", s32Ret);
+    return W_FALSE;
+}
+
+W_BOOL W_SS_ISP_SetBrightness(W_S32 *pS32Brightness, W_S32 num)
+{
+    AX_ISP_IQ_YCPROC_PARAM_T  stYcProc;
+    AX_S32 s32Ret = AX_FAILURE, s32GainIndex=0;
+    float fRatio=0, fBrightness=0, fBrightnessDef=0;
+
+    s32Ret=AX_ISP_IQ_GetYcprocParam(0, &stYcProc);
+    if(AX_SUCCESS != s32Ret)
+    {
+        W_LOGE("MI_ISP_IQ_GetBrightness fail:0x%x\n", s32Ret);
+        return W_FALSE;
+    }
+
+    if(num==0)  //恢复默认值
+    {
+        W_LOGI("Restore Brightness to default.\n");
+    }
+    else if(num==1) //设置当前gain对应的值
+    {
+        s32GainIndex = W_SS_ISP_GetGainIndex();
+        fBrightness = pS32Brightness[0];
+        fBrightnessDef = g_ptrDefaultBrightness[s32GainIndex];
+        fRatio = fBrightnessDef/fBrightness;
+
+        for(int i=0; i< 16; i++)
+        {
+            float fNewVal = (float)g_ptrDefaultBrightness[i] / fRatio;
+            g_ptrDefaultBrightness[i] = (AX_U32)(fNewVal > 100 ? 100 : fNewVal);
+        }
+    }
+    else if(num == 16) //设置所有gain对应的值(程序启动时)
+    {
+        for(int i=0; i< 16; i++)
+        {
+            g_ptrDefaultBrightness[i] = (AX_U32)pS32Brightness[i];        
+        }
+    }
+    else
+    {
+        W_LOGE("invalid input num.\n");
+        return W_FALSE;
+    }
+
+
+    s32GainIndex = W_SS_ISP_GetGainIndex();
+    AX_U32 u32TargetBrightness = g_ptrDefaultBrightness[s32GainIndex];
+       /* 
+     * 数值映射转换说明：
+     * Axera nYcprocBrightness 精度是 U4.8 (即 256 代表 1.0 倍)
+     * 范围是 [0, 4095]
+     * SigmaStar 的 50 是标准亮度，对应 Axera 的 256。
+     * 映射公式：Axera_Val = SigmaStar_Val * (256 / 50) = SigmaStar_Val * 5.12
+     */
+    stYcProc.tManualParam.nYcprocBrightness = (AX_U16)(u32TargetBrightness * 5.12f);
+    
+    s32Ret = AX_ISP_IQ_SetYcprocParam(0, &stYcProc);
+    
+    if(s32Ret == AX_SUCCESS)
+    {
+        for(int i = 0; i < 16; i++) {
+            pS32Brightness[i] = (W_S32)g_ptrDefaultBrightness[i];
+        }
+        return W_TRUE;
+    }
+
+    return W_FALSE;
+}
+
+W_BOOL W_SS_ISP_GetBrightness(W_U32 *pU32Brightness)
+{
+    AX_S32 s32GainIndex=0,s32Ret=AX_FAILURE;
+    AX_ISP_IQ_YCPROC_PARAM_T stYcProc;
+    s32Ret=AX_ISP_IQ_GetYcprocParam(0, &stYcProc);
+    if( s32Ret == AX_SUCCESS)
+    {    // 读取当前硬件的亮度原始值 (nYcprocBrightness, U4.8 格式)
+        AX_U32 u32RawVal = (AX_U32)stYcProc.tManualParam.nYcprocBrightness;
+         *pU32Brightness = (AX_U32)(u32RawVal / 5.12f);
+        // 边界保护
+        if (*pU32Brightness > 100) *pU32Brightness = 100;
+
+        return W_TRUE;
+    }
+    W_LOGE("AX_ISP_IQ_GetYcprocParam fail: 0x%x\n", s32Ret);
+    return W_FALSE;
+}
+
+W_BOOL W_SS_ISP_SetContrast(W_S32 *pS32Contrast, W_S32 num)
+{
+    AX_ISP_IQ_YCPROC_PARAM_T stYcProc;
+    AX_S32 s32Ret = AX_FAILURE, s32GainIndex=0;
+    float fRatio=0, fContrast=0, fContrastDef=0;
+
+    s32Ret = AX_ISP_IQ_GetYcprocParam(0, &stYcProc);
+    if(AX_SUCCESS != s32Ret)
+    {
+        W_LOGE("MI_ISP_IQ_GetContrast fail:0x%x\n", s32Ret);
+        return W_FALSE;
+    }
+
+    if(num==0)
+    {
+        for(int i=0; i< 16; i++)
+        {
+            W_LOGI("Restore Contrast to default.\n");        
+        }
+    }
+    else if(num==1)
+    {
+        s32GainIndex = W_SS_ISP_GetGainIndex();
+        fContrast = pS32Contrast[0];
+        fContrastDef = g_ptrDefaultContrast[s32GainIndex];
+        fRatio = fContrastDef/fContrast;
+
+        for(int i=0; i< 16; i++)
+        {
+            float fNewVal = (float)g_ptrDefaultContrast[i] / fRatio;
+            g_ptrDefaultContrast[i] = (AX_U32)(fNewVal > 100 ? 100 : fNewVal);
+        }
+    }
+    else if(num == 16)
+    {
+        for(int i=0; i< 16; i++)
+        {
+            g_ptrDefaultContrast[i] = (AX_U32)pS32Contrast[i];
+        }
+    }
+    else
+    {
+        W_LOGE("invalid input num.\n");
+        return W_FALSE;
+    }
+
+    s32GainIndex = W_SS_ISP_GetGainIndex();
+    AX_U32 u32TargetContrast = g_ptrDefaultContrast[s32GainIndex];
+
+    /* 
+     * 数值映射说明：
+     * SigmaStar 对比度通常是 0-100。
+     * Axera nYcprocContrast 是 S4.8 精度 (即 256 代表 1.0 倍增益)。
+     * 映射公式：Axera_Contrast = SigmaStar_Val * (256 / 50) = SigmaStar_Val * 5.12
+     * 这样：50(中性) -> 256(1.0倍), 100(强对比) -> 512(2.0倍)
+     */
+    stYcProc.tManualParam.nYcprocContrast = (AX_S16)(u32TargetContrast * 5.12f);
+
+    // 3. 执行硬件设置
+    s32Ret = AX_ISP_IQ_SetYcprocParam(0, &stYcProc);
+    
+    if(s32Ret == AX_SUCCESS)
+    {
+        // 回填影子表数据给调用者
+        for(int i = 0; i < 16; i++) {
+            pS32Contrast[i] = (W_S32)g_ptrDefaultContrast[i];
+        }
+        return W_TRUE;
+    }
+
+    return W_FALSE;
+}
+
+W_BOOL W_SS_ISP_GetContrast(W_U32 *pU32Contrast)
+{
+    AX_S32 s32GainIndex=0,s32Ret=AX_FAILURE;
+    AX_ISP_IQ_YCPROC_PARAM_T stYcProc;
+    s32Ret=AX_ISP_IQ_GetYcprocParam(0, &stYcProc);
+    if(s32Ret == AX_SUCCESS)
+    {    // 读取当前硬件的亮度原始值 (nYcprocContrast, U4.8 格式)
+        AX_U32 u32RawVal = (AX_U32)stYcProc.tManualParam.nYcprocContrast;
+         *pU32Contrast = (AX_U32)(u32RawVal / 5.12f);
+        // 边界保护
+        if (*pU32Contrast > 100) *pU32Contrast = 100;
+
+        return W_TRUE;
+    }
+    W_LOGE("AX_ISP_IQ_GetYcprocParam fail: 0x%x\n", s32Ret);
+    return W_FALSE;
+}
+
+W_BOOL W_SS_ISP_SetSaturation(W_S32 *pS32Saturation, W_S32 num)
+{
+    AX_ISP_IQ_YCPROC_PARAM_T stYcProc; // 使用 YCPROC 结构体
+    AX_S32 s32Ret = AX_FAILURE;
+    AX_S32 s32GainIndex = 0;
+    AX_U8 nPipeId = 0;
+
+    // 1. 获取当前 YCPROC 参数 (保留亮度、对比度等其他设置)
+    s32Ret = AX_ISP_IQ_GetYcprocParam(nPipeId, &stYcProc);
+    if(AX_SUCCESS != s32Ret)
+    {
+        W_LOGE("AX_ISP_IQ_GetYcprocParam fail: 0x%x\n", s32Ret);
+        return W_FALSE;
+    }
+
+    if(num == 16) // 恢复默认值
+    {
+         // 同步 16 档母本数据
+        for(int i = 0; i < 16; i++) g_ptrDefaultSaturation[i] = (AX_U8)pS32Saturation[i];
+        return W_TRUE;
+    }
+    else if(num == 1) // 比例缩放：基于当前点，同比例调整整条曲线
+    {
+        s32GainIndex = W_SS_ISP_GetGainIndex();
+        
+        float fUserSatSS = (float)pS32Saturation[0] * 127.0f / 100.0f;
+        if (fUserSatSS <= 0) fUserSatSS = 1.0f; // 防 0 除
+
+        float fBaseCur = (float)g_ptrDefaultSaturation[s32GainIndex];
+        float fRatio = fBaseCur / fUserSatSS;
+
+        float fFinalSS = (float)g_ptrDefaultSaturation[s32GainIndex] / fRatio;
+        
+        AX_U32 u32MappedSat = (AX_U32)(fFinalSS * 128.0f);
+        if (u32MappedSat > 65535) u32MappedSat = 65535;
+
+        stYcProc.tManualParam.nYcprocSat = (AX_U16)u32MappedSat;
+    }
+
+    // 2. 写入硬件
+    if (AX_ISP_IQ_SetYcprocParam(nPipeId, &stYcProc) == AX_SUCCESS) {
+        // 同步回传数据（仅用于 UI 刷新显示）
+        pS32Saturation[0] = (W_S32)stYcProc.tManualParam.nYcprocSat; // 示例
+        return W_TRUE;
+    }
+    return W_FALSE;
+}
+
+W_BOOL W_SS_ISP_GetSaturation(W_U32 *pU32Saturaion)
+{
+    AX_S32 s32Ret=AX_FAILURE;
+    AX_ISP_IQ_YCPROC_PARAM_T stYcProc;
+    // 1. 调用 Axera 接口获取当前生效的 YCPROC 参数
+    s32Ret = AX_ISP_IQ_GetYcprocParam(0, &stYcProc);
+    if (s32Ret == AX_SUCCESS)
+    {
+        // 2. 获取硬件当前的饱和度原始值 (nYcprocSat, U4.12 格式)
+        // 在该格式下，4096 代表 1.0 倍标准饱和度
+        AX_U32 u32RawVal = (AX_U32)stYcProc.tManualParam.nYcprocSat;
+
+        /* 
+         * 3. 数值还原与换算逻辑：
+         * 我们在 SetSaturation 时定义的映射是：Axera_Val = SigmaStar_Val * 128
+         * 所以现在的还原公式是：SigmaStar_Val = Axera_Val / 128
+         * 转换成百分比公式：(SigmaStar_Val * 100) / 127
+         */
+        AX_U32 u32SSVal = u32RawVal / 128; // 先还原到 0-127 刻度
+        *pU32Saturaion = (u32SSVal * 100) / 127;
+
+        // 边界保护
+        if (*pU32Saturaion > 100) *pU32Saturaion = 100;
+
+        return W_TRUE;
+    }
+
+    W_LOGE("AX_ISP_IQ_GetYcprocParam fail: 0x%x\n", s32Ret);
+    return W_FALSE;
+}
+
+//曝光补偿
+W_BOOL W_SS_ISP_SetEvComp(W_S32 s32EvComp)
+{
+     AX_S32 s32Ret = AX_FAILURE;
+    AX_ISP_IQ_AE_PARAM_T stAeParam;
+    AX_U8 nPipeId = 0; // 默认使用通道 0
+
+    // 1. 获取当前 AE 全量参数 (为了保留曝光限位、增益限位等关键配置)
+    s32Ret = AX_ISP_IQ_GetAeParam(nPipeId, &stAeParam);
+    if (s32Ret != AX_SUCCESS)
+    {
+        W_LOGE("AX_ISP_IQ_GetAeParam fail: 0x%x\n", s32Ret);
+        return W_FALSE;
+    }
+
+    /* 
+     * 2. 设置 AE 目标模式
+     * 0: 固定目标模式 (Fixed Mode) - 这是实现手动曝光补偿的最直接方式
+     * 1: 增益曲线模式
+     * 2: 照度曲线模式
+     */
+    stAeParam.tAeAlgAuto.tTargetParam.nTargetMode = 0;
+
+    W_S32 s32Target = s32EvComp;
+    
+    // 基础边界安全保护
+    if (s32Target < 0)   s32Target = 0;
+    if (s32Target > 255) s32Target = 255; 
+
+    // 执行位移运算进行定点化转换 (相当于 * 1024)
+    stAeParam.tAeAlgAuto.tTargetParam.nTarget = (AX_U32)(s32Target << 10);
+
+
+    // 4. 将修改后的参数设置回 ISP 硬件
+    s32Ret = AX_ISP_IQ_SetAeParam(nPipeId, &stAeParam);
+    if (s32Ret == AX_SUCCESS)
+    {
+        return W_TRUE;
+    }
+    
+    W_LOGE("AX_ISP_IQ_SetAeParam fail: 0x%x\n", s32Ret);
+    return W_FALSE;
+}
+//场景切换 核心是加载不同的 ISP 二进制文件
+W_BOOL W_SS_ISP_SetScene(W_ST_ISPCfg *pStIspCfg)
+{
+    char acIqPath[64]={0};
+    AX_S32 s32Ret = AX_FAILURE;
+    AX_U8 nPipeId=0;
+
+    if(pStIspCfg->s32Scene==0)
+    {
+        strncpy(acIqPath, DST_IQ_BIN, sizeof(acIqPath)-1);
+    }
+    else if(pStIspCfg->s32Scene==1)
+    {
+        strncpy(acIqPath, DST_IQ_BIN_WDR, sizeof(acIqPath)-1);
+    }
+    else if(pStIspCfg->s32Scene == 2)
+    {
+        strncpy(acIqPath, DST_IQ_BIN_VIVID, sizeof(acIqPath)-1);
+    }
+    else
+    {
+        W_LOGE("Unsupported scene.\n");
+        return W_FALSE;
+    }
+
+    if(access(DST_IQ_BIN_CUSTOME, F_OK)==0)
+    {
+        strncpy(acIqPath, DST_IQ_BIN_CUSTOME, sizeof(acIqPath)-1);
+    }
+
+    if(strlen(g_defaultImageIQ)==0 || strcmp(acIqPath, g_defaultImageIQ) != 0)
+    {
+        W_LOGI("Loading new ISP Bin: %s\n", acIqPath);
+         // 调用 Axera 加载 Bin 文件的接口
+        s32Ret = AX_ISP_LoadBinParams(nPipeId, acIqPath);
+        if (s32Ret != AX_SUCCESS) {
+            W_LOGE("AX_ISP_LoadBinParams fail: 0x%x\n", s32Ret);
+            return W_FALSE;
+        }
+
+        // 记录当前加载的 Bin 路径
+        strncpy(g_defaultImageIQ, acIqPath, sizeof(g_defaultImageIQ) - 1);
+
+        /* 
+         * 由于无法从 Axera 硬件读回 16 点数组，我们手动将影子表设为“中性基准值”。
+         * 这样后续的比例缩放函数 (num=1) 就会以这个新 Bin 为 1.0 倍基准。
+         */
+        for (int i = 0; i < 16; i++)
+        {
+            g_ptrDefaultSharpness[i]   = 1024; // 10bit 基准
+            g_ptrDefaultBrightness[i]  = 50;   // 0-100 基准
+            g_ptrDefaultContrast[i]    = 50;   // 0-100 基准
+            g_ptrDefaultSaturation[i]  = 32;   // 按照你之前的 32=1.0x 逻辑
+
+            // 切换 Bin 后，运行配置恢复为“使用默认”(-1)
+            pStIspCfg->s32Brightness[i] = -1;
+            pStIspCfg->s32Contrast[i]   = -1;
+            pStIspCfg->s32Saturation[i] = -1;
+            pStIspCfg->s32Sharpness[i]  = -1;
+        }
+        //pStIspCfg->s32EvComp = 0; // AE 补偿归零
+    }
+    else {
+        // 如果 Bin 没变，为了保险也可以重新加载一次
+        AX_ISP_LoadBinParams(nPipeId, acIqPath);
+    }
+
+    return W_TRUE;
+}
+//来切换 PAL (50Hz) 和 NTSC (60Hz) 制式
+W_BOOL W_SS_ISP_SetVideoFormat(W_U8 u8VideoFormat)
+{
+     AX_S32 s32Ret = AX_FAILURE;
+    AX_ISP_IQ_AE_PARAM_T stAeParam;
+    AX_U8 nPipeId = 0;
+
+    // 1. 获取当前 AE 参数 (为了保留曝光限位、目标亮度等其他 AE 设置)
+    s32Ret = AX_ISP_IQ_GetAeParam(nPipeId, &stAeParam);
+    if (s32Ret != AX_SUCCESS)
+    {
+        W_LOGE("AX_ISP_IQ_GetAeParam fail: 0x%x\n", s32Ret);
+        return W_FALSE;
+    }   
+    // 2. 强制开启手动抗闪烁模式 (1: Enable Manual Anti-flicker)
+    // 这样设置后，AE 算法会严格限制曝光时间为闪烁周期的整数倍
+    stAeParam.tAeAlgAuto.tIqAFDParams.nAntiFlickerMode = 1;
+     // 3. 根据传入的 50/60 映射闪烁周期
+    if (u8VideoFormat == 50)
+    {
+        // 50Hz 对应 100Hz 周期
+        stAeParam.tAeAlgAuto.tIqAFDParams.nFlickerPeriod = 0; 
+        W_LOGI("Set Anti-flicker to 50Hz (100Hz Period)\n");
+    }
+    else if (u8VideoFormat == 60)
+    {
+        // 60Hz 对应 120Hz 周期
+        stAeParam.tAeAlgAuto.tIqAFDParams.nFlickerPeriod = 1;
+        W_LOGI("Set Anti-flicker to 60Hz (120Hz Period)\n");
+    }
+    else
+    {
+        W_LOGE("Invalid video format: %d. Only 50/60 supported.\n", u8VideoFormat);
+        return W_FALSE;
+    }
+     // 4. 将修改后的参数设置回 ISP 硬件
+    s32Ret = AX_ISP_IQ_SetAeParam(nPipeId, &stAeParam);
+    if (s32Ret == AX_SUCCESS)
+    {
+        return W_TRUE;
+    }
+
+    W_LOGE("AX_ISP_IQ_SetAeParam fail: 0x%x\n", s32Ret);
+    return W_FALSE;
+}
+
+static W_BOOL W_SS_ISP_SetOrien(W_BOOL bMirror, W_BOOL bFlip)
+{
+    AX_S32 s32Ret=0;
+    AX_U8 nPipeId=0;
+    AX_VIN_CHN_ID_E eChnId = AX_VIN_CHN_ID_MAIN; 
+    s32Ret=AX_VIN_SetPipeMirror(nPipeId,bMirror == W_TRUE?AX_TRUE:AX_FALSE);
+    if(s32Ret!=0){
+        W_LOGE("AX_VIN_SetPipeMirror failed,ret=0x%x",s32Ret);
+        return W_FALSE;
+    }
+    s32Ret=AX_VIN_SetChnFlip(nPipeId,eChnId,bFlip == W_TRUE?AX_TRUE:AX_FALSE);
+    if(s32Ret!=0){
+        W_LOGE("AX_VIN_SetChnFlip failed,ret=0x%x",s32Ret);
+        return W_FALSE;
+    }
+    return W_TRUE;
+}
+
+W_BOOL W_SS_ISP_RefreshDayNightConfig(W_ST_DayNightCfg *pStDNCfg)
+{
+    pthread_mutex_lock(&g_ispHandler.taskMutex);
+    g_ispHandler.stDayNightConfig = *pStDNCfg;
+    pthread_mutex_unlock(&g_ispHandler.taskMutex);
+
+    return W_TRUE;
+}
+
+W_BOOL W_SS_ISP_SetWhiteBalance(W_ST_ISPCfg *pStIspCfg)
+{
+    AX_S32 s32Ret = AX_FAILURE;
+    AX_ISP_IQ_WBC_PARAM_T stWbcParam;
+    AX_U8 nPipeId=0;
+    W_S32 s32Bgain=0, s32Rgain=0;
+
+    if(!pStIspCfg)
+    {
+        W_LOGE("null input pointer.\n");
+        return W_FALSE;
+    }
+     // 1. 获取当前硬件的 WBC 参数 (包含 R, Gr, Gb, B 四个增益)
+    s32Ret = AX_ISP_IQ_GetWbcParam(nPipeId, &stWbcParam);
+    if (s32Ret != AX_SUCCESS) {
+        W_LOGE("AX_ISP_IQ_GetWbcParam fail: 0x%x\n", s32Ret);
+        return W_FALSE;
+    }
+    // 2. 第一次运行，备份硬件默认增益 (通常由 Tuning Bin 文件定义)
+    if (g_defaultWBBgain == -1 || g_defaultWBRgain == -1) {
+        g_defaultWBBgain = (W_S32)stWbcParam.tManualParam.nBGain;
+        g_defaultWBRgain = (W_S32)stWbcParam.tManualParam.nRGain;
+        W_LOGI("Backup Default WB Gains: R=%d, B=%d\n", g_defaultWBRgain, g_defaultWBBgain);
+    }
+
+    // 3. 根据模式选择增益值
+    if (pStIspCfg->s32WBMode == 0) {
+        // 自动/默认模式：使用备份的默认增益
+        s32Bgain = g_defaultWBBgain;
+        s32Rgain = g_defaultWBRgain;
+    } else {
+        // 手动模式：使用用户传入的值
+        // 注意：如果 UI 传过来的是 0-255，而 128 是标准值，则需要进行量程转换
+        // 这里假设 pStIspCfg 存的已经是符合 Axera U4.8 格式的值
+        s32Bgain = pStIspCfg->s32WBBgain;
+        s32Rgain = pStIspCfg->s32WBRgain;
+    }
+
+    // 4. 判断是否有变化，减少无效设置
+    if ((stWbcParam.tManualParam.nBGain != (AX_U16)s32Bgain) ||
+        (stWbcParam.tManualParam.nRGain != (AX_U16)s32Rgain)) 
+    {
+        // 更新结构体
+        stWbcParam.tManualParam.nBGain = (AX_U16)s32Bgain;
+        stWbcParam.tManualParam.nRGain = (AX_U16)s32Rgain;
+        
+        // 保持绿色增益为标准 1.0 倍 (256)，白平衡通常只调红蓝
+        stWbcParam.tManualParam.nGrGain = 256; 
+        stWbcParam.tManualParam.nGbGain = 256;
+
+        // 5. 设置回硬件
+        s32Ret = AX_ISP_IQ_SetWbcParam(nPipeId, &stWbcParam);
+        if (s32Ret != AX_SUCCESS) {
+            W_LOGE("AX_ISP_IQ_SetWbcParam fail: 0x%x\n", s32Ret);
+            return W_FALSE;
+        }
+    }
+
+    return W_TRUE;
+}
+
+W_BOOL W_SS_ISP_GetWhiteBalance(W_ST_ISPCfg *pStIspCfg)
+{
+    AX_S32 s32Ret = AX_FAILURE;
+    AX_ISP_IQ_WBC_PARAM_T stWbcParam;
+    AX_U8 nPipeId = 0;
+
+    if (!pStIspCfg)
+    {
+        W_LOGE("null input pointer.\n");
+        return W_FALSE;
+    }
+
+    // 1. 调用 Axera 接口获取当前硬件正在生效的 WBC 参数
+    s32Ret = AX_ISP_IQ_GetWbcParam(nPipeId, &stWbcParam);
+    if (s32Ret == AX_SUCCESS)
+    {
+        // 2. 第一次运行时的备份逻辑
+        // 如果全局变量还是 -1，说明是开机第一次读取，将硬件当前的默认值（来自 Bin 文件）备份下来
+        if (g_defaultWBBgain == -1 || g_defaultWBRgain == -1)
+        {
+            g_defaultWBBgain = (W_S32)stWbcParam.tManualParam.nBGain;
+            g_defaultWBRgain = (W_S32)stWbcParam.tManualParam.nRGain;
+            W_LOGI("Initial WB Gain backup: R=%d, B=%d\n", g_defaultWBRgain, g_defaultWBBgain);
+        }
+
+        // 3. 将硬件读到的增益值更新到业务层的配置结构体中
+        // 注意：Axera 这里的数值是 U4.8 格式（256 = 1.0x）
+        pStIspCfg->s32WBBgain = (W_S32)stWbcParam.tManualParam.nBGain;
+        pStIspCfg->s32WBRgain = (W_S32)stWbcParam.tManualParam.nRGain;
+
+        return W_TRUE;
+    }
+    W_LOGE("AX_ISP_IQ_GetWbcParam fail: 0x%x\n", s32Ret);
+    return W_FALSE;
+
+}
+
+W_BOOL W_SS_ISP_RefreshImageConfig(W_ST_ISPCfg *pStIspCfg)
+{
+    W_LOGE("isp___pstISPCfg->s32EvComp: %d \n", pStIspCfg->s32EvComp);
+    if( (W_SS_ISP_SetScene(pStIspCfg) == W_TRUE) &&
+        (W_SS_ISP_SetBrightness(pStIspCfg->s32Brightness, pStIspCfg->s32Brightness[0] == -1 ? 0 : 16)==W_TRUE) &&
+        (W_SS_ISP_SetContrast(pStIspCfg->s32Contrast, pStIspCfg->s32Contrast[0] == -1 ? 0 :16)) &&
+        (W_SS_ISP_SetSaturation(pStIspCfg->s32Saturation, pStIspCfg->s32Saturation[0] == -1 ? 0 :16)) &&
+         (W_SS_ISP_SetSharpness(pStIspCfg->s32Sharpness,pStIspCfg->s32Sharpness[0]==-1 ? 0 : 16) == W_TRUE)&&
+        (W_SS_ISP_SetVideoFormat(pStIspCfg->u8VideoFormat) == W_TRUE) &&
+        (W_SS_ISP_SetOrien(pStIspCfg->bMirror, pStIspCfg->bFlip) == W_TRUE) &&
+        (W_SS_ISP_SetEvComp(pStIspCfg->s32EvComp) == W_TRUE) &&
+        (W_SS_ISP_SetWhiteBalance(pStIspCfg) == W_TRUE))
+    {
+        return W_TRUE;
+    }
+
+    return W_FALSE;
+}
+
+W_BOOL W_SS_ISP_Start(W_ST_ISPCfg *pStIspCfg, W_ST_DayNightCfg *pStDNCfg)
+{
+    W_BOOL bRet = W_FALSE;
+
+    g_ispHandler.stIspConfig        = *pStIspCfg;
+    g_ispHandler.stDayNightConfig   = *pStDNCfg;
+    g_ispHandler.ispBeatCntNow      = 0;
+    g_ispHandler.ispBeatCntPre      = 0;
+
+    bRet = W_SS_ISP_RefreshImageConfig(pStIspCfg);
+    if (W_TRUE != bRet)
+    {
+        W_LOGE("fail at W_ISP_Init\n");
+        return W_FALSE;
+    }
+
+    g_ispHandler.bThreadExit        = W_FALSE;
+    pthread_mutex_init(&g_ispHandler.taskMutex, NULL);
+    if(pthread_create(&g_ispHandler.pThread, 0, W_ISP_SoftDayNightSwitchTaskRoutine, (void *)&g_ispHandler) == 0)
+    {
+        W_LOGI("create day night switch task succ.\n");
+        bRet = W_TRUE;
+        #if W_SS_ISP_ENABLE_IQ_SERVER
+            AX_S32 s32Ret = AX_NT_CtrlInit(8082); // 对应你 JSON 里的端口
+            if (s32Ret == 0) {
+                W_LOGI("Axera Tuning Server (Ctrl) started on port 8082.\n");
+            }
+        #endif
+    }
+    else
+    {
+        W_LOGI("create day night switch task fail.\n");
+        bRet = W_FALSE;
+    }
+
+    return bRet;
+}
+
+W_VOID W_SS_ISP_Stop(W_VOID)
+{
+#if W_SS_ISP_ENABLE_IQ_SERVER
+    AX_NT_CtrlDeInit();
+#endif
+    //stop thread
+    g_ispHandler.bThreadExit = W_TRUE;
+    pthread_join(g_ispHandler.pThread, NULL);
+    pthread_mutex_destroy(&g_ispHandler.taskMutex);
+
+    return;
+}
+
+W_BOOL W_SS_ISP_IsAlive()
+{
+    if(g_ispHandler.ispBeatCntNow==g_ispHandler.ispBeatCntPre)
+        return W_FALSE;
+
+    g_ispHandler.ispBeatCntPre = g_ispHandler.ispBeatCntNow;
+
+    return W_TRUE;
+}
+
+W_BOOL W_SS_ISP_SetLdc(W_BOOL bLDC)
+{
+    AX_S32 s32Ret = AX_FAILURE;
+    AX_ISP_IQ_LDC_PARAM_T stLdcParam;
+    AX_U8 nPipeId = 0;
+    // 1. 获取当前 LDC 参数 (保留调优文件里设定的中心点、畸变率等)
+    s32Ret = AX_ISP_IQ_GetLdcParam(nPipeId, &stLdcParam);
+    if (s32Ret != AX_SUCCESS)
+    {
+        W_LOGE("AX_ISP_IQ_GetLdcParam fail: 0x%x\n", s32Ret);
+        return W_FALSE;
+    }
+
+    // 2. 仅修改使能开关
+    // 如果 bLDC 为真，开启 LDC；否则关闭。
+    stLdcParam.nLdcEnable = (bLDC == W_TRUE) ? 1 : 0;
+
+
+    // 3. 直接设置生效，不需要 Stop/Start Channel
+    s32Ret = AX_ISP_IQ_SetLdcParam(nPipeId, &stLdcParam);
+    if (s32Ret == AX_SUCCESS)
+    {
+        W_LOGI("ISP LDC %s success.\n", bLDC ? "Enable" : "Disable");
+        return W_TRUE;
+    }
+
+    W_LOGE("AX_ISP_IQ_SetLdcParam fail: 0x%x\n", s32Ret);
+    return W_FALSE;
+}
