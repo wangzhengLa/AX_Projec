@@ -1394,7 +1394,7 @@ AX_S32 SampleRtspInit(AX_S32 nChnNum)
 
                 stAttr[0].stAudioAttr.bEnable = AX_TRUE;
                 stAttr[0].stAudioAttr.ePt = PT_G711A;
-                stAttr[0].stAudioAttr.nSampleRate = 16000;
+                stAttr[0].stAudioAttr.nSampleRate = 8000;
                 stAttr[0].stAudioAttr.nChnCnt = 2; 
                 break;
             case 1:
@@ -1403,7 +1403,7 @@ AX_S32 SampleRtspInit(AX_S32 nChnNum)
                 stAttr[1].stVideoAttr.ePt = PT_H264;
                 stAttr[1].stAudioAttr.bEnable = AX_TRUE;
                 stAttr[1].stAudioAttr.ePt = PT_G711A;
-                stAttr[1].stAudioAttr.nSampleRate = 16000;
+                stAttr[1].stAudioAttr.nSampleRate = 8000;
                 stAttr[1].stAudioAttr.nChnCnt = 2; 
                 break;
             case 2:

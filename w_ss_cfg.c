@@ -679,7 +679,7 @@ PARSE_ERROR_EXIT:
     free(pcInput);
     return -1;
 }
-
+//从配置文件中读取参数
 W_S32 W_CfgParseISP(const W_S8 *ps8CfgName, W_ST_ISPCfg *pstISPCfg)
 {
     W_S32 s32Ret = W_FAIL;
@@ -797,7 +797,7 @@ EXIT:
 
     return s32Ret;
 }
-
+//把当前内存里的 ISP 配置保存/写回到配置文件里的
 W_S32 W_CfgDumpISP(const W_S8 *ps8CfgName, W_ST_ISPCfg *pstISPCfg)
 {
     W_S32 s32Ret = W_FAIL;

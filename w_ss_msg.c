@@ -111,6 +111,7 @@ static W_S32 W_IPCSSMsgProcGetVideoFormat(W_S32 s32PeerSocket, W_U32 u32MsgType,
 	return W_SUCC;
 }
 
+//设置视频制式
 static W_S32 W_IPCSSMsgProcSetVideoFormat(W_S32 s32PeerSocket, W_U32 u32MsgType, W_U32 u32MsgDataLen,
 										W_U8* pu8MsgData, W_VOID *pvUserParam)
 {

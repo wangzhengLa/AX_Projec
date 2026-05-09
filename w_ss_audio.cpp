@@ -151,6 +151,39 @@ int IsUpTalkVqeEnabled(const AX_AP_UPTALKVQE_ATTR_T *pstVqeAttr)
     return ret;
 }
 
+static W_BOOL W_AudioSampleRateToAx(W_S32 sampleRate, AX_AUDIO_SAMPLE_RATE_E *penSampleRate, AX_S32 *pActualSampleRate)
+{
+    if (!penSampleRate || !pActualSampleRate) {
+        return W_FALSE;
+    }
+
+    switch (sampleRate) {
+    case W_IPCSS_AU_SAMPERATE_8000:
+    case 8000:
+        *penSampleRate = AX_AUDIO_SAMPLE_RATE_8000;
+        *pActualSampleRate = 8000;
+        return W_TRUE;
+    case W_IPCSS_AU_SAMPERATE_16000:
+    case 16000:
+        *penSampleRate = AX_AUDIO_SAMPLE_RATE_16000;
+        *pActualSampleRate = 16000;
+        return W_TRUE;
+    case W_IPCSS_AU_SAMPERATE_32000:
+    case 32000:
+        *penSampleRate = AX_AUDIO_SAMPLE_RATE_32000;
+        *pActualSampleRate = 32000;
+        return W_TRUE;
+    case W_IPCSS_AU_SAMPERATE_48000:
+    case 48000:
+        *penSampleRate = AX_AUDIO_SAMPLE_RATE_48000;
+        *pActualSampleRate = 48000;
+        return W_TRUE;
+    default:
+        W_LOGE("unsupported sampleRate param: %d\n", sampleRate);
+        return W_FALSE;
+    }
+}
+
 static void *AencRecvThread(void *arg){
     AX_S32 ret;
     char acThreadName[32];
@@ -215,12 +248,24 @@ W_S32 W_SS_Audio_Start(W_S32 encType, W_S32 sampleRate, W_S32 encVolume){
     unsigned int card = W_SS_AENC_DEV_ID;
     unsigned int device = W_SS_AENC_CHN_GRP_ID;
     AX_AUDIO_BIT_WIDTH_E format;
+    AX_AUDIO_SAMPLE_RATE_E enSampleRate;
+    AX_S32 s32ActualSampleRate = 0;
+
+    if (!W_AudioSampleRateToAx(sampleRate, &enSampleRate, &s32ActualSampleRate)) {
+        return W_FAIL;
+    }
+
     if(gBits!=16){
         W_LOGE("%u bits is not supported.\n", gBits);
         return -1;
     }
     if (BitsToFormat(gBits, &format))
         return -1;
+
+    gPeriodSize = s32ActualSampleRate / 100;
+    gVqeSampleRate = s32ActualSampleRate;
+    gVqeFrameSample = gPeriodSize;
+    gVqeVolume = (AX_F64)encVolume / 100.0;
 
     ret=AX_SYS_Init();
     if(ret!=AX_SUCCESS){
@@ -253,7 +298,7 @@ W_S32 W_SS_Audio_Start(W_S32 encType, W_S32 sampleRate, W_S32 encVolume){
     AX_AI_ATTR_T stAttr;
     stAttr.enBitwidth = format;
     stAttr.enLinkMode = AX_LINK_MODE;
-    stAttr.enSamplerate = AX_AUDIO_SAMPLE_RATE_16000;
+    stAttr.enSamplerate = enSampleRate;
     stAttr.enLayoutMode = gLayoutMode;
     stAttr.U32Depth = 30;
     stAttr.u32PeriodSize = gPeriodSize;
@@ -311,14 +356,14 @@ W_S32 W_SS_Audio_Start(W_S32 encType, W_S32 sampleRate, W_S32 encVolume){
     }
       // 1. 配置 AENC 通道属性 (G.711a)
 
-    AX_AENC_CHN_ATTR_T stAencAttr;
-    stAencAttr.enType = PT_G711A;          // 设置为 G.711a
-    stAencAttr.u32BufSize = 8;             // 编码输出缓冲区大小
-    stAencAttr.enLinkMode = AX_LINK_MODE;  // Link 模式下，AENC 会自动从 AI 拿数据
-    stAencAttr.u32PtNumPerFrm = gPeriodSize; // 每帧点数，建议与 AI 采集大小一致
-    stAencAttr.pValue = NULL;              // G711 不需要额外参数
-
     // 2. 创建编码通道
+    AX_AENC_CHN_ATTR_T stAencAttr;
+    memset(&stAencAttr, 0, sizeof(stAencAttr));
+    stAencAttr.enType = (AX_PAYLOAD_TYPE_E)encType;
+    stAencAttr.u32BufSize = 8;
+    stAencAttr.enLinkMode = AX_LINK_MODE;
+    stAencAttr.u32PtNumPerFrm = gPeriodSize;
+    stAencAttr.pValue = NULL;
     ret = AX_AENC_CreateChn(aeChn, &stAencAttr);
     if (ret) {
         W_LOGE("AX_AENC_CreateChn audio_failed: %x\n", ret);
@@ -327,6 +372,10 @@ W_S32 W_SS_Audio_Start(W_S32 encType, W_S32 sampleRate, W_S32 encVolume){
     g_stAudioState.audioDataExit=W_FALSE;
     g_stAudioState.audioBeatCntNow = 0;
     g_stAudioState.audioBeatCntPre = 0;
+
+    g_stAudioState.audioDataFormat = encType;
+    g_stAudioState.audioSampleRate = s32ActualSampleRate;
+    g_stAudioState.audioSampleSize = gBits;
 
     g_stAudioState.pcQueue = new ProducerConsumer<FramePacketPtr>;
     if (nullptr == g_stAudioState.pcQueue)
@@ -340,10 +389,9 @@ W_S32 W_SS_Audio_Start(W_S32 encType, W_S32 sampleRate, W_S32 encVolume){
         W_SS_Audio_Stop();
         return W_FAIL;
     }
-    W_LOGI("AX Audio Start Success (G.711a Link Mode)");
+    W_LOGI("AX Audio Start Success, encType:%d sampleRate:%d volume:%d\n", encType, s32ActualSampleRate, encVolume);
     return W_SUCC;
 }
-
 
 
 W_BOOL W_SS_Audio_FrameConsume(size_t cid, W_S32 s32Chn, std::function<void(FramePacketPtr&)> callback)
