@@ -989,11 +989,15 @@ W_BOOL W_SS_ISP_GetSaturation(W_U32 *pU32Saturaion)
 //曝光补偿
 W_BOOL W_SS_ISP_SetEvComp(W_S32 s32EvComp)
 {
-     AX_S32 s32Ret = AX_FAILURE;
-    AX_ISP_IQ_AE_PARAM_T stAeParam;
-    AX_U8 nPipeId = 0; // 默认使用通道 0
+    static AX_BOOL s_bAeTargetBackedUp = AX_FALSE;
+    static AX_U8 s_u8AeTargetModeDefault = 0;
+    static AX_U32 s_u32AeTargetDefault = 0;
+    static const W_S32 s_s32EvCompDefault = 30;
 
-    // 1. 获取当前 AE 全量参数 (为了保留曝光限位、增益限位等关键配置)
+    AX_S32 s32Ret = AX_FAILURE;
+    AX_ISP_IQ_AE_PARAM_T stAeParam;
+    AX_U8 nPipeId = 0;
+
     s32Ret = AX_ISP_IQ_GetAeParam(nPipeId, &stAeParam);
     if (s32Ret != AX_SUCCESS)
     {
@@ -1001,31 +1005,39 @@ W_BOOL W_SS_ISP_SetEvComp(W_S32 s32EvComp)
         return W_FALSE;
     }
 
-    /* 
-     * 2. 设置 AE 目标模式
-     * 0: 固定目标模式 (Fixed Mode) - 这是实现手动曝光补偿的最直接方式
-     * 1: 增益曲线模式
-     * 2: 照度曲线模式
+    if (!s_bAeTargetBackedUp) {
+        s_u8AeTargetModeDefault = stAeParam.tAeAlgAuto.tTargetParam.nTargetMode;
+        s_u32AeTargetDefault = stAeParam.tAeAlgAuto.tTargetParam.nTarget;
+        s_bAeTargetBackedUp = AX_TRUE;
+    }
+
+    /*
+     * SigmaStar 原逻辑只是更新 EV 补偿值，不会改 AE 工作模式。
+     * Axera 无直接等价接口，因此这里按“默认 target + 相对偏移”实现：
+     * 默认配置值 30 视为零补偿点，EV 调整只影响 target，不覆盖原始 mode。
      */
+    W_S32 s32Target = (W_S32)s_u32AeTargetDefault + ((s32EvComp - s_s32EvCompDefault) << 10);
+    if (s32Target < 0) {
+        s32Target = 0;
+    }
+    if (s32Target > 0x3FC00) {
+        s32Target = 0x3FC00;
+    }
+
     stAeParam.tAeAlgAuto.tTargetParam.nTargetMode = 0;
+    stAeParam.tAeAlgAuto.tTargetParam.nTarget = (AX_U32)s32Target;
 
-    W_S32 s32Target = s32EvComp;
-    
-    // 基础边界安全保护
-    if (s32Target < 0)   s32Target = 0;
-    if (s32Target > 255) s32Target = 255; 
-
-    // 执行位移运算进行定点化转换 (相当于 * 1024)
-    stAeParam.tAeAlgAuto.tTargetParam.nTarget = (AX_U32)(s32Target << 10);
-
-
-    // 4. 将修改后的参数设置回 ISP 硬件
     s32Ret = AX_ISP_IQ_SetAeParam(nPipeId, &stAeParam);
     if (s32Ret == AX_SUCCESS)
     {
+        W_LOGI("SetEvComp ui=%d, baseTarget=%u, target=%u, mode=%u\n",
+               s32EvComp,
+               s_u32AeTargetDefault,
+               stAeParam.tAeAlgAuto.tTargetParam.nTarget,
+               stAeParam.tAeAlgAuto.tTargetParam.nTargetMode);
         return W_TRUE;
     }
-    
+
     W_LOGE("AX_ISP_IQ_SetAeParam fail: 0x%x\n", s32Ret);
     return W_FALSE;
 }
@@ -1104,46 +1116,42 @@ W_BOOL W_SS_ISP_SetScene(W_ST_ISPCfg *pStIspCfg)
 //来切换 PAL (50Hz) 和 NTSC (60Hz) 制式
 W_BOOL W_SS_ISP_SetVideoFormat(W_U8 u8VideoFormat)
 {
-     AX_S32 s32Ret = AX_FAILURE;
+    AX_S32 s32Ret = AX_FAILURE;
     AX_ISP_IQ_AE_PARAM_T stAeParam;
     AX_U8 nPipeId = 0;
+    AX_U8 u8TargetFlickerPeriod = 0;
 
-    // 1. 获取当前 AE 参数 (为了保留曝光限位、目标亮度等其他 AE 设置)
+    if (u8VideoFormat == 50) {
+        u8TargetFlickerPeriod = 0;
+    } else if (u8VideoFormat == 60) {
+        u8TargetFlickerPeriod = 1;
+    } else {
+        W_LOGE("invalid video format:%d\n", u8VideoFormat);
+        return W_FALSE;
+    }
+
     s32Ret = AX_ISP_IQ_GetAeParam(nPipeId, &stAeParam);
     if (s32Ret != AX_SUCCESS)
     {
-        W_LOGE("AX_ISP_IQ_GetAeParam fail: 0x%x\n", s32Ret);
+        W_LOGE("AX_ISP_IQ_GetAeParam fail:0x%x\n", s32Ret);
         return W_FALSE;
-    }   
-    // 2. 强制开启手动抗闪烁模式 (1: Enable Manual Anti-flicker)
-    // 这样设置后，AE 算法会严格限制曝光时间为闪烁周期的整数倍
+    }
+
+    if ((stAeParam.tAeAlgAuto.tIqAFDParams.nAntiFlickerMode == 1) &&
+        (stAeParam.tAeAlgAuto.tIqAFDParams.nFlickerPeriod == u8TargetFlickerPeriod)) {
+        return W_TRUE;
+    }
+
     stAeParam.tAeAlgAuto.tIqAFDParams.nAntiFlickerMode = 1;
-     // 3. 根据传入的 50/60 映射闪烁周期
-    if (u8VideoFormat == 50)
-    {
-        // 50Hz 对应 100Hz 周期
-        stAeParam.tAeAlgAuto.tIqAFDParams.nFlickerPeriod = 0; 
-        W_LOGI("Set Anti-flicker to 50Hz (100Hz Period)\n");
-    }
-    else if (u8VideoFormat == 60)
-    {
-        // 60Hz 对应 120Hz 周期
-        stAeParam.tAeAlgAuto.tIqAFDParams.nFlickerPeriod = 1;
-        W_LOGI("Set Anti-flicker to 60Hz (120Hz Period)\n");
-    }
-    else
-    {
-        W_LOGE("Invalid video format: %d. Only 50/60 supported.\n", u8VideoFormat);
-        return W_FALSE;
-    }
-     // 4. 将修改后的参数设置回 ISP 硬件
+    stAeParam.tAeAlgAuto.tIqAFDParams.nFlickerPeriod = u8TargetFlickerPeriod;
+
     s32Ret = AX_ISP_IQ_SetAeParam(nPipeId, &stAeParam);
     if (s32Ret == AX_SUCCESS)
     {
         return W_TRUE;
     }
 
-    W_LOGE("AX_ISP_IQ_SetAeParam fail: 0x%x\n", s32Ret);
+    W_LOGE("AX_ISP_IQ_SetAeParam fail:0x%x\n", s32Ret);
     return W_FALSE;
 }
 
@@ -1176,60 +1184,70 @@ W_BOOL W_SS_ISP_RefreshDayNightConfig(W_ST_DayNightCfg *pStDNCfg)
 
 W_BOOL W_SS_ISP_SetWhiteBalance(W_ST_ISPCfg *pStIspCfg)
 {
+    static AX_BOOL s_bAwbDefaultGainBackedUp = AX_FALSE;
+    static AX_U16 s_u16DefaultAwbRGain = 256;
+    static AX_U16 s_u16DefaultAwbBGain = 256;
     AX_S32 s32Ret = AX_FAILURE;
-    AX_ISP_IQ_WBC_PARAM_T stWbcParam;
-    AX_U8 nPipeId=0;
-    W_S32 s32Bgain=0, s32Rgain=0;
+    AX_ISP_IQ_AWB_PARAM_T stAwbParam;
+    AX_ISP_IQ_AWB_STATUS_T stAwbStatus;
+    AX_U8 nPipeId = 0;
+    AX_U32 u32TargetRGain = 0;
+    AX_U32 u32TargetBGain = 0;
 
-    if(!pStIspCfg)
+    if (!pStIspCfg)
     {
         W_LOGE("null input pointer.\n");
         return W_FALSE;
     }
-     // 1. 获取当前硬件的 WBC 参数 (包含 R, Gr, Gb, B 四个增益)
-    s32Ret = AX_ISP_IQ_GetWbcParam(nPipeId, &stWbcParam);
+
+    s32Ret = AX_ISP_IQ_GetAwbParam(nPipeId, &stAwbParam);
     if (s32Ret != AX_SUCCESS) {
-        W_LOGE("AX_ISP_IQ_GetWbcParam fail: 0x%x\n", s32Ret);
+        W_LOGE("AX_ISP_IQ_GetAwbParam fail:0x%x\n", s32Ret);
         return W_FALSE;
     }
-    // 2. 第一次运行，备份硬件默认增益 (通常由 Tuning Bin 文件定义)
-    if (g_defaultWBBgain == -1 || g_defaultWBRgain == -1) {
-        g_defaultWBBgain = (W_S32)stWbcParam.tManualParam.nBGain;
-        g_defaultWBRgain = (W_S32)stWbcParam.tManualParam.nRGain;
-        W_LOGI("Backup Default WB Gains: R=%d, B=%d\n", g_defaultWBRgain, g_defaultWBBgain);
+
+    s32Ret = AX_ISP_IQ_GetAwbStatus(nPipeId, &stAwbStatus);
+    if (s32Ret != AX_SUCCESS) {
+        W_LOGE("AX_ISP_IQ_GetAwbStatus fail:0x%x\n", s32Ret);
+        return W_FALSE;
     }
 
-    // 3. 根据模式选择增益值
+    if (!s_bAwbDefaultGainBackedUp) {
+        s_u16DefaultAwbRGain = stAwbStatus.tGainStatus.nGainR < 256 ? 256 : stAwbStatus.tGainStatus.nGainR;
+        s_u16DefaultAwbBGain = stAwbStatus.tGainStatus.nGainB < 256 ? 256 : stAwbStatus.tGainStatus.nGainB;
+        s_bAwbDefaultGainBackedUp = AX_TRUE;
+        W_LOGI("backup awb default gain, R=%u, B=%u\n", s_u16DefaultAwbRGain, s_u16DefaultAwbBGain);
+    }
+
+    if (g_defaultWBRgain == -1) {
+        g_defaultWBRgain = 128;
+    }
+    if (g_defaultWBBgain == -1) {
+        g_defaultWBBgain = 128;
+    }
+
     if (pStIspCfg->s32WBMode == 0) {
-        // 自动/默认模式：使用备份的默认增益
-        s32Bgain = g_defaultWBBgain;
-        s32Rgain = g_defaultWBRgain;
+        stAwbParam.nEnable = AX_TRUE;
     } else {
-        // 手动模式：使用用户传入的值
-        // 注意：如果 UI 传过来的是 0-255，而 128 是标准值，则需要进行量程转换
-        // 这里假设 pStIspCfg 存的已经是符合 Axera U4.8 格式的值
-        s32Bgain = pStIspCfg->s32WBBgain;
-        s32Rgain = pStIspCfg->s32WBRgain;
+        AX_U32 u32BaseUiR = (AX_U32)((g_defaultWBRgain <= 0) ? 128 : g_defaultWBRgain);
+        AX_U32 u32BaseUiB = (AX_U32)((g_defaultWBBgain <= 0) ? 128 : g_defaultWBBgain);
+
+        stAwbParam.nEnable = AX_FALSE;
+        stAwbParam.tManualParam.nManualMode = 0;
+
+        u32TargetRGain = ((AX_U32)s_u16DefaultAwbRGain * (AX_U32)_W_ClampS32(pStIspCfg->s32WBRgain, 0, 255)) / u32BaseUiR;
+        u32TargetBGain = ((AX_U32)s_u16DefaultAwbBGain * (AX_U32)_W_ClampS32(pStIspCfg->s32WBBgain, 0, 255)) / u32BaseUiB;
+
+        stAwbParam.tManualParam.tGain.nGainR = (AX_U16)_W_ClampS32((W_S32)u32TargetRGain, 256, 4095);
+        stAwbParam.tManualParam.tGain.nGainGr = 256;
+        stAwbParam.tManualParam.tGain.nGainGb = 256;
+        stAwbParam.tManualParam.tGain.nGainB = (AX_U16)_W_ClampS32((W_S32)u32TargetBGain, 256, 4095);
     }
 
-    // 4. 判断是否有变化，减少无效设置
-    if ((stWbcParam.tManualParam.nBGain != (AX_U16)s32Bgain) ||
-        (stWbcParam.tManualParam.nRGain != (AX_U16)s32Rgain)) 
-    {
-        // 更新结构体
-        stWbcParam.tManualParam.nBGain = (AX_U16)s32Bgain;
-        stWbcParam.tManualParam.nRGain = (AX_U16)s32Rgain;
-        
-        // 保持绿色增益为标准 1.0 倍 (256)，白平衡通常只调红蓝
-        stWbcParam.tManualParam.nGrGain = 256; 
-        stWbcParam.tManualParam.nGbGain = 256;
-
-        // 5. 设置回硬件
-        s32Ret = AX_ISP_IQ_SetWbcParam(nPipeId, &stWbcParam);
-        if (s32Ret != AX_SUCCESS) {
-            W_LOGE("AX_ISP_IQ_SetWbcParam fail: 0x%x\n", s32Ret);
-            return W_FALSE;
-        }
+    s32Ret = AX_ISP_IQ_SetAwbParam(nPipeId, &stAwbParam);
+    if (s32Ret != AX_SUCCESS) {
+        W_LOGE("AX_ISP_IQ_SetAwbParam fail:0x%x\n", s32Ret);
+        return W_FALSE;
     }
 
     return W_TRUE;
@@ -1237,8 +1255,12 @@ W_BOOL W_SS_ISP_SetWhiteBalance(W_ST_ISPCfg *pStIspCfg)
 
 W_BOOL W_SS_ISP_GetWhiteBalance(W_ST_ISPCfg *pStIspCfg)
 {
+    static AX_BOOL s_bAwbDefaultGainBackedUp = AX_FALSE;
+    static AX_U16 s_u16DefaultAwbRGain = 256;
+    static AX_U16 s_u16DefaultAwbBGain = 256;
     AX_S32 s32Ret = AX_FAILURE;
-    AX_ISP_IQ_WBC_PARAM_T stWbcParam;
+    AX_ISP_IQ_AWB_PARAM_T stAwbParam;
+    AX_ISP_IQ_AWB_STATUS_T stAwbStatus;
     AX_U8 nPipeId = 0;
 
     if (!pStIspCfg)
@@ -1247,29 +1269,42 @@ W_BOOL W_SS_ISP_GetWhiteBalance(W_ST_ISPCfg *pStIspCfg)
         return W_FALSE;
     }
 
-    // 1. 调用 Axera 接口获取当前硬件正在生效的 WBC 参数
-    s32Ret = AX_ISP_IQ_GetWbcParam(nPipeId, &stWbcParam);
-    if (s32Ret == AX_SUCCESS)
-    {
-        // 2. 第一次运行时的备份逻辑
-        // 如果全局变量还是 -1，说明是开机第一次读取，将硬件当前的默认值（来自 Bin 文件）备份下来
-        if (g_defaultWBBgain == -1 || g_defaultWBRgain == -1)
-        {
-            g_defaultWBBgain = (W_S32)stWbcParam.tManualParam.nBGain;
-            g_defaultWBRgain = (W_S32)stWbcParam.tManualParam.nRGain;
-            W_LOGI("Initial WB Gain backup: R=%d, B=%d\n", g_defaultWBRgain, g_defaultWBBgain);
-        }
-
-        // 3. 将硬件读到的增益值更新到业务层的配置结构体中
-        // 注意：Axera 这里的数值是 U4.8 格式（256 = 1.0x）
-        pStIspCfg->s32WBBgain = (W_S32)stWbcParam.tManualParam.nBGain;
-        pStIspCfg->s32WBRgain = (W_S32)stWbcParam.tManualParam.nRGain;
-
-        return W_TRUE;
+    s32Ret = AX_ISP_IQ_GetAwbParam(nPipeId, &stAwbParam);
+    if (s32Ret != AX_SUCCESS) {
+        W_LOGE("AX_ISP_IQ_GetAwbParam fail:0x%x\n", s32Ret);
+        return W_FALSE;
     }
-    W_LOGE("AX_ISP_IQ_GetWbcParam fail: 0x%x\n", s32Ret);
-    return W_FALSE;
 
+    s32Ret = AX_ISP_IQ_GetAwbStatus(nPipeId, &stAwbStatus);
+    if (s32Ret != AX_SUCCESS) {
+        W_LOGE("AX_ISP_IQ_GetAwbStatus fail:0x%x\n", s32Ret);
+        return W_FALSE;
+    }
+
+    if (!s_bAwbDefaultGainBackedUp) {
+        s_u16DefaultAwbRGain = stAwbStatus.tGainStatus.nGainR < 256 ? 256 : stAwbStatus.tGainStatus.nGainR;
+        s_u16DefaultAwbBGain = stAwbStatus.tGainStatus.nGainB < 256 ? 256 : stAwbStatus.tGainStatus.nGainB;
+        s_bAwbDefaultGainBackedUp = AX_TRUE;
+        W_LOGI("backup awb default gain, R=%u, B=%u\n", s_u16DefaultAwbRGain, s_u16DefaultAwbBGain);
+    }
+
+    if (g_defaultWBRgain == -1) {
+        g_defaultWBRgain = 128;
+    }
+    if (g_defaultWBBgain == -1) {
+        g_defaultWBBgain = 128;
+    }
+
+    pStIspCfg->s32WBMode = stAwbParam.nEnable ? 0 : 1;
+    if (stAwbParam.nEnable) {
+        pStIspCfg->s32WBRgain = g_defaultWBRgain;
+        pStIspCfg->s32WBBgain = g_defaultWBBgain;
+    } else {
+        pStIspCfg->s32WBRgain = _W_ClampS32((W_S32)(((AX_U32)stAwbParam.tManualParam.tGain.nGainR * (AX_U32)g_defaultWBRgain) / s_u16DefaultAwbRGain), 0, 255);
+        pStIspCfg->s32WBBgain = _W_ClampS32((W_S32)(((AX_U32)stAwbParam.tManualParam.tGain.nGainB * (AX_U32)g_defaultWBBgain) / s_u16DefaultAwbBGain), 0, 255);
+    }
+
+    return W_TRUE;
 }
 
 W_BOOL W_SS_ISP_RefreshImageConfig(W_ST_ISPCfg *pStIspCfg)
@@ -1354,30 +1389,64 @@ W_BOOL W_SS_ISP_IsAlive()
 
 W_BOOL W_SS_ISP_SetLdc(W_BOOL bLDC)
 {
+    static const AX_ISP_IQ_LDC_PARAM_T s_stDefaultLdcParam = {
+        1,
+        AX_ISP_IQ_LDC_TYPE_V1,
+        {
+            AX_TRUE,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+        },
+        {
+            {
+                {100, 0, 0},
+                {0, 100, 0},
+                {0, 0, 100},
+            },
+            {0, 0, 0, 0, 0, 0, 0, 0},
+        },
+    };
     AX_S32 s32Ret = AX_FAILURE;
-    AX_ISP_IQ_LDC_PARAM_T stLdcParam;
+    AX_ISP_IQ_LDC_PARAM_T stLdcParam = s_stDefaultLdcParam;
     AX_U8 nPipeId = 0;
-    // 1. 获取当前 LDC 参数 (保留调优文件里设定的中心点、畸变率等)
-    s32Ret = AX_ISP_IQ_GetLdcParam(nPipeId, &stLdcParam);
-    if (s32Ret != AX_SUCCESS)
+    const char *pszLdcType = "V1";
+
+    if (bLDC == W_TRUE)
     {
-        W_LOGE("AX_ISP_IQ_GetLdcParam fail: 0x%x\n", s32Ret);
-        return W_FALSE;
+        stLdcParam.nLdcEnable = AX_TRUE;
+    }
+    else
+    {
+        stLdcParam.nLdcEnable = AX_FALSE;
     }
 
-    // 2. 仅修改使能开关
-    // 如果 bLDC 为真，开启 LDC；否则关闭。
-    stLdcParam.nLdcEnable = (bLDC == W_TRUE) ? 1 : 0;
+    W_LOGI("set ldc %s, type=%s(%u), aspect=%d, xRatio=%d, yRatio=%d, xyRatio=%d, centerX=%d, centerY=%d, distortion=%d, spread=%d, v2diag=(%u,%u,%u)\n",
+           bLDC == W_TRUE ? "enable" : "disable",
+           pszLdcType,
+           stLdcParam.nType,
+           stLdcParam.tLdcV1Param.bAspect,
+           stLdcParam.tLdcV1Param.nXRatio,
+           stLdcParam.tLdcV1Param.nYRatio,
+           stLdcParam.tLdcV1Param.nXYRatio,
+           stLdcParam.tLdcV1Param.nCenterXOffset,
+           stLdcParam.tLdcV1Param.nCenterYOffset,
+           stLdcParam.tLdcV1Param.nDistortionRatio,
+           stLdcParam.tLdcV1Param.nSpreadCoef,
+           stLdcParam.tLdcV2Param.nMatrix[0][0],
+           stLdcParam.tLdcV2Param.nMatrix[1][1],
+           stLdcParam.tLdcV2Param.nMatrix[2][2]);
 
-
-    // 3. 直接设置生效，不需要 Stop/Start Channel
     s32Ret = AX_ISP_IQ_SetLdcParam(nPipeId, &stLdcParam);
     if (s32Ret == AX_SUCCESS)
     {
-        W_LOGI("ISP LDC %s success.\n", bLDC ? "Enable" : "Disable");
         return W_TRUE;
     }
 
-    W_LOGE("AX_ISP_IQ_SetLdcParam fail: 0x%x\n", s32Ret);
+    W_LOGE("AX_ISP_IQ_SetLdcParam fail:0x%x\n", s32Ret);
     return W_FALSE;
 }

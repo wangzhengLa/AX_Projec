@@ -450,6 +450,7 @@ int main(int argc, char **argv)
         W_LOGE("W_SS_ISP_Start fail.\n");
         goto MAIN_EXIT_START_ISP_FAIL;
     }
+    W_SS_ISP_SetLdc(W_TRUE);
     if(AX_SUCCESS != W_SS_OSD_Start(&g_stFRHandler.stFRConf.stOSDCfg))
     {
         W_LOGE("W_SS_OSD_Start fail.\n");
