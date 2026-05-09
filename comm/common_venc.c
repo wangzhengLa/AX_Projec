@@ -249,8 +249,12 @@ AX_S32 COMMON_VENC_Stop(VENC_CHN VeChn)
 
     s32Ret = AX_VENC_StopRecvFrame(VeChn);
     if (AX_SUCCESS != s32Ret) {
-        SAMPLE_LOG_ERR("chn-%d: AX_VENC_StopRecvFrame failed with%#x! \n", VeChn, s32Ret);
-        return -1;
+       if (AX_ERR_VENC_NOT_PERMIT == s32Ret || AX_ERR_VENC_UNEXIST == s32Ret) {
+            SAMPLE_LOG_WARN("chn-%d: AX_VENC_StopRecvFrame skipped with%#x\n", VeChn, s32Ret);
+        } else {
+            SAMPLE_LOG_ERR("chn-%d: AX_VENC_StopRecvFrame failed with%#x! \n", VeChn, s32Ret);
+            return -1;
+        }
     }
 
     usleep(100 * 1000);
@@ -261,7 +265,15 @@ AX_S32 COMMON_VENC_Stop(VENC_CHN VeChn)
             SAMPLE_LOG_WARN("chn-%d: AX_VENC_DestroyChn return AX_ERR_VENC_BUSY,retry...\n", VeChn);
             --s32Retry;
             usleep(100 * 1000);
-        } else {
+        } else if (AX_ERR_VENC_NOT_PERMIT == s32Ret) {
+            AX_S32 s32ResetRet = AX_VENC_ResetChn(VeChn);
+            if (AX_SUCCESS != s32ResetRet && AX_ERR_VENC_NOT_PERMIT != s32ResetRet) {
+                SAMPLE_LOG_ERR("chn-%d: AX_VENC_ResetChn failed, ret=0x%x\n", VeChn, s32ResetRet);
+                break;
+            }
+            --s32Retry;
+            usleep(100 * 1000);
+        }else {
             break;
         }
     } while (s32Retry >= 0);

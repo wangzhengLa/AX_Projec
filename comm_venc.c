@@ -601,13 +601,30 @@ AX_S32 SAMPLE_VencJencInit_ADV(AX_S32 chnNum, AX_S32 u32StartChn, AX_U16 width[I
             goto FREE;
         }
 
-        SAMPLE_GetStreamInit(chn, enType[i], bSaveStrm, &gstStrmParam[chn]);
-        s32Ret = SAMPLE_VencStartGetStream(&gstStrmParam[chn]);
-        if (AX_SUCCESS != s32Ret)
-        {
-            SAMPLE_LOG_ERR("chn-%d: COMMON_VENC_StartGetStream err", chn);
-            s32Ret = -1;
-            goto FREE;
+        if (PT_JPEG == enType[i]) {
+            /*
+             * JPEG channel is used for on-demand snapshot only.
+             * If we leave RecvFrame running without a GetStream thread,
+             * the JPEG stream buffer can fill up and stall the shared pipeline.
+             * Stop it here and let W_SS_Jpeg_SaveFile() start/stop it per snapshot.
+             */
+            s32Ret = AX_VENC_StopRecvFrame(chn);
+            if (AX_SUCCESS != s32Ret &&
+                AX_ERR_VENC_NOT_PERMIT != s32Ret &&
+                AX_ERR_VENC_UNEXIST != s32Ret) {
+                SAMPLE_LOG_ERR("chn-%d: AX_VENC_StopRecvFrame for jpeg failed: 0x%x", chn, s32Ret);
+                s32Ret = -1;
+                goto FREE;
+            }
+        } else {
+            SAMPLE_GetStreamInit(chn, enType[i], bSaveStrm, &gstStrmParam[chn]);
+            s32Ret = SAMPLE_VencStartGetStream(&gstStrmParam[chn]);
+            if (AX_SUCCESS != s32Ret)
+            {
+                SAMPLE_LOG_ERR("chn-%d: COMMON_VENC_StartGetStream err", chn);
+                s32Ret = -1;
+                goto FREE;
+            }
         }
     }
 
@@ -660,14 +677,25 @@ AX_S32 SAMPLE_VencJencInit(AX_S32 chnNum, AX_S32 u32StartChn, AX_U16 width, AX_U
             goto FREE;
         }
 
-        SAMPLE_GetStreamInit(chn, enType[i], bSaveStrm, &gstStrmParam[chn]);
+        if (PT_JPEG == enType[i]) {
+            s32Ret = AX_VENC_StopRecvFrame(chn);
+            if (AX_SUCCESS != s32Ret &&
+                AX_ERR_VENC_NOT_PERMIT != s32Ret &&
+                AX_ERR_VENC_UNEXIST != s32Ret) {
+                SAMPLE_LOG_ERR("chn-%d: AX_VENC_StopRecvFrame for jpeg failed: 0x%x", chn, s32Ret);
+                s32Ret = -1;
+                goto FREE;
+            }
+        } else {
+            SAMPLE_GetStreamInit(chn, enType[i], bSaveStrm, &gstStrmParam[chn]);
 
-        s32Ret = SAMPLE_VencStartGetStream(&gstStrmParam[chn]);
-        if (AX_SUCCESS != s32Ret)
-        {
-            SAMPLE_LOG_ERR("chn-%d: COMMON_VENC_StartGetStream err", chn);
-            s32Ret = -1;
-            goto FREE;
+            s32Ret = SAMPLE_VencStartGetStream(&gstStrmParam[chn]);
+            if (AX_SUCCESS != s32Ret)
+            {
+                SAMPLE_LOG_ERR("chn-%d: COMMON_VENC_StartGetStream err", chn);
+                s32Ret = -1;
+                goto FREE;
+            }
         }
     }
 

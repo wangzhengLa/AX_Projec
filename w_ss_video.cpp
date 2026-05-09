@@ -21,6 +21,7 @@
 #include "w_log.h"
 #include "w_sys.h"
 #include "w_ss_cfg.h"
+#include "w_ss_isp.h"
 #include "w_ss_video.h"
 #include "w_ss_queue.h"
 #include "w_ss_frame_queue.h"
@@ -122,6 +123,7 @@ typedef struct W_SS_Jpeg_State{
     pthread_mutex_t             jpegMutex;
 }W_SS_JPEG_STATE_ST;
 static AX_BOOL g_bJpegVencChnInited = AX_FALSE;
+static AX_BOOL g_bSnapshotPipelineReady = AX_FALSE;
 static AX_CAMERA_T gCams[MAX_CAMERAS] = {0};
 SAMPLE_VIN_PARAM_T tVinParam = {
     CAM_SMARTSENS_SC4336P,
@@ -309,6 +311,7 @@ static int W_SS_Jpeg_SaveFile(char *jpeg_name)
     AX_VENC_RECV_PIC_PARAM_T stRecvParam;
     FILE *fp=NULL;
     AX_BOOL bStreamAcquired = AX_FALSE;
+    AX_BOOL bDiscardedStaleFrame = AX_FALSE;
 
      if (jpeg_name == NULL) {
         W_LOGE("jpeg_name is null");
@@ -316,23 +319,44 @@ static int W_SS_Jpeg_SaveFile(char *jpeg_name)
     }
     memset(&stStream, 0, sizeof(stStream));
     memset(&stRecvParam, 0, sizeof(stRecvParam));
-     AX_VENC_StopRecvFrame(W_VENC_CHNID_JPEG);
-     AX_VENC_ResetChn(W_VENC_CHNID_JPEG);
-    stRecvParam.s32RecvPicNum = 1;
-    s32Ret = AX_VENC_StartRecvFrame(W_VENC_CHNID_JPEG, &stRecvParam);
-   
-       if (s32Ret != AX_SUCCESS) {
-        W_LOGE("AX_VENC_StartRecvFrame grp:%d chn:%d failed: 0x%X\n", JPEG_IVPS_GRP, JPEG_IVPS_CHN, s32Ret);
+
+    s32Ret = AX_VENC_StopRecvFrame(W_VENC_CHNID_JPEG);
+    if (s32Ret != AX_SUCCESS &&
+        s32Ret != AX_ERR_VENC_NOT_PERMIT &&
+        s32Ret != AX_ERR_VENC_UNEXIST) {
+        W_LOGE("AX_VENC_StopRecvFrame jpeg chn failed: 0x%X\n", s32Ret);
         return -1;
     }
 
+    stRecvParam.s32RecvPicNum = 2;
+    s32Ret = AX_VENC_StartRecvFrame(W_VENC_CHNID_JPEG, &stRecvParam);
+   
+    if (s32Ret != AX_SUCCESS) {
+        W_LOGE("AX_VENC_StartRecvFrame grp:%d chn:%d failed: 0x%X\n", JPEG_IVPS_GRP, JPEG_IVPS_CHN, s32Ret);
+        return -1;
+    }
+    usleep(150 * 1000);
     s32Ret = AX_FAILURE;
-    for (int i = 0; i < 5; ++i) {
+    for (int i = 0; i < 16; ++i) {
+        memset(&stStream, 0, sizeof(stStream));
         s32Ret = AX_VENC_GetStream(W_VENC_CHNID_JPEG, &stStream, 500);
         if (s32Ret == AX_SUCCESS) {
+            if (bDiscardedStaleFrame == AX_FALSE) {
+                AX_VENC_ReleaseStream(W_VENC_CHNID_JPEG, &stStream);
+                bDiscardedStaleFrame = AX_TRUE;
+                usleep(80 * 1000);
+                continue;
+            }
             bStreamAcquired = AX_TRUE;
             break;
         }
+        if (s32Ret == AX_ERR_VENC_SIGNAL_INTERRUPTED ||
+            s32Ret == AX_ERR_VENC_TIMEOUT ||
+            s32Ret == AX_ERR_VENC_NO_STREAM) {
+            usleep(100 * 1000);
+            continue;
+        }
+        break;
     }    
     if (s32Ret != AX_SUCCESS) {
         W_LOGE("AX_VENC_GetStream jpeg chn failed: 0x%X\n", s32Ret);
@@ -348,9 +372,11 @@ static int W_SS_Jpeg_SaveFile(char *jpeg_name)
     }
 
     fwrite(stStream.stPack.pu8Addr, 1, stStream.stPack.u32Len, fp);
+    fflush(fp);
     fclose(fp);
     fp = NULL;
-    W_LOGI("JPEG stream saved: %s (%u bytes)\n", jpeg_name, stStream.stPack.u32Len);    ret = 0;
+    W_LOGI("JPEG stream saved: %s (%u bytes)\n", jpeg_name, stStream.stPack.u32Len);    
+    ret = 0;
 
 
 
@@ -359,6 +385,37 @@ EXIT_RELEASE_STREAM:
         AX_VENC_ReleaseStream(W_VENC_CHNID_JPEG, &stStream);
     }    AX_VENC_StopRecvFrame(W_VENC_CHNID_JPEG);
     return ret;
+}
+
+static W_BOOL W_SS_Video_WaitSnapshotReady(void)
+{
+    if (g_bSnapshotPipelineReady == AX_TRUE) {
+        return W_TRUE;
+    }
+
+    const int timeoutMs = 6000;
+    const int sleepMs = 100;
+    W_BOOL bIspReady = W_FALSE;
+    W_BOOL bOsdReady = W_FALSE;
+
+    for (int waitedMs = 0; waitedMs <= timeoutMs; waitedMs += sleepMs) {
+        if (bIspReady == W_FALSE && W_SS_ISP_IsAlive() == W_TRUE) {
+            bIspReady = W_TRUE;
+        }
+        if (bOsdReady == W_FALSE && W_SS_OSD_IsAlive() == W_TRUE) {
+            bOsdReady = W_TRUE;
+        }
+
+        if (bIspReady == W_TRUE && bOsdReady == W_TRUE) {
+            g_bSnapshotPipelineReady = AX_TRUE;
+            return W_TRUE;
+        }
+
+        usleep(sleepMs * 1000);
+    }
+
+    W_LOGW("snapshot wait ready timeout, ispReady:%d, osdReady:%d\n", bIspReady, bOsdReady);
+    return W_FALSE;
 }
 
 
@@ -1050,7 +1107,7 @@ COMMON_SYS_POOL_CFG_T gtPrivatePoolSingleSc438haiSdr[] = {
 
 COMMON_SYS_POOL_CFG_T gtSysCommPoolSingleSc4336PSdr[]={
     {2560, 1440, 2560, AX_FORMAT_YUV420_SEMIPLANAR, 5, AX_COMPRESS_MODE_LOSSY, 4},
-    {1280, 720, 1280, AX_FORMAT_YUV420_SEMIPLANAR, 4, AX_COMPRESS_MODE_LOSSY, 4},
+    {1280, 720, 1280, AX_FORMAT_YUV420_SEMIPLANAR, 5, AX_COMPRESS_MODE_LOSSY, 4},
     {1280, 720, 1280, AX_FORMAT_YUV420_SEMIPLANAR, 4, AX_COMPRESS_MODE_LOSSY, 4},
     {720, 576, 720, AX_FORMAT_YUV420_SEMIPLANAR, 1},
 };
@@ -1198,7 +1255,7 @@ static AX_U32 __sample_case_config(SAMPLE_VIN_PARAM_T *pVinParam, COMMON_SYS_ARG
 
             srcMod.enModId = AX_ID_IVPS;
             srcMod.s32GrpId = nGrpId;
-            srcMod.s32ChnId = 1;
+            srcMod.s32ChnId = 2;
 
             dstMod.enModId = AX_ID_VENC;
             dstMod.s32GrpId = 0;
@@ -1318,10 +1375,11 @@ static AX_S32 SampleLinkDeInit(AX_S32 nGrpId, AX_U8 nChnNum)
 }
 
 
- AX_S32 SampleRtspInit(AX_S32 nChnNum)
+AX_S32 SampleRtspInit(AX_S32 nChnNum)
 {
     if (gExternParam.bEnable) {
         AX_S32 VencChn = 0;
+        AX_S32 s32Ret = 0;
         AX_RTSP_ATTR_T stAttr[MAX_RTSP_MAX_CHANNEL_NUM];
 
         memset(&stAttr[0], 0x00, sizeof(stAttr));
@@ -1358,8 +1416,21 @@ static AX_S32 SampleLinkDeInit(AX_S32 nGrpId, AX_U8 nChnNum)
             }
         }
 
-        AX_Rtsp_Init(&gExternParam.pRtspHandle, &stAttr[0], nChnNum, 0);
-        AX_Rtsp_Start(gExternParam.pRtspHandle);
+        s32Ret = AX_Rtsp_Init(&gExternParam.pRtspHandle, &stAttr[0], nChnNum, 0);
+        if (s32Ret != 0 || gExternParam.pRtspHandle == NULL) {
+            W_LOGE("AX_Rtsp_Init failed, ret:0x%x", s32Ret);
+            gExternParam.pRtspHandle = NULL;
+            return s32Ret != 0 ? s32Ret : -1;
+        }
+
+        s32Ret = AX_Rtsp_Start(gExternParam.pRtspHandle);
+        if (s32Ret != 0) {
+            W_LOGE("AX_Rtsp_Start failed, ret:0x%x", s32Ret);
+            AX_Rtsp_Deinit(gExternParam.pRtspHandle);
+            gExternParam.pRtspHandle = NULL;
+            return s32Ret;
+        }
+
         W_LOGI("RTSP pRtspHandle:%p nChnNum:%d", gExternParam.pRtspHandle, nChnNum);
     }
 
@@ -1491,38 +1562,23 @@ static AX_S32 W_SS_BaseModuleInit(W_ST_VidEncCfg *pStMainCfg, W_ST_VidEncCfg *pS
     if (AX_SUCCESS != s32Ret) {
         W_LOGE("SAMPLE_IVPS_Init failed, ret:0x%x", s32Ret);
     }
-    AX_U16 au16Widths[2] = {
+    AX_U16 au16Widths[3] = {
         gPipelineAttr.tFilter[1][0].nDstPicWidth, 
+        gPipelineAttr.tFilter[2][0].nDstPicWidth,
         gPipelineAttr.tFilter[2][0].nDstPicWidth
     };
-    AX_U16 au16Heights[2] = {
+    AX_U16 au16Heights[3] = {
         gPipelineAttr.tFilter[1][0].nDstPicHeight, 
         gPipelineAttr.tFilter[2][0].nDstPicHeight,
+        gPipelineAttr.tFilter[2][0].nDstPicHeight
     };
-    AX_PAYLOAD_TYPE_E aenPayloadTypes[2] = {PT_H264, PT_H264}; // 或者 PT_H264, PT_JPEG
-    s32Ret = SAMPLE_VencJencInit_ADV(2, 0, au16Widths, au16Heights,  aenPayloadTypes, AX_FALSE);
-//    if (AX_MOD_DATA_FLOW_SW_OFFLINE == tVinParam.eDataFlowMode)
-//     {
-//         AX_PAYLOAD_TYPE_E aenPayloadTypes1[2] = {PT_H264, PT_H264}; // 或者 PT_H264, PT_JPEG
-//         s32Ret = SAMPLE_VencJencInit_ADV(2, 0, au16Widths, au16Heights,  aenPayloadTypes1, AX_FALSE);
-//     }
-//     else
-//     {
-//         AX_PAYLOAD_TYPE_E aenPayloadTypes2[2] = {PT_H264, PT_H264}; // 或者 PT_H264, PT_JPEG
-//         s32Ret = SAMPLE_VencJencInit_ADV(2, 0, au16Widths, au16Heights,  aenPayloadTypes2, AX_FALSE);
-//     }
+    AX_PAYLOAD_TYPE_E aenPayloadTypes[3] = {PT_H264, PT_H264, PT_JPEG}; // 或者 PT_H264, PT_JPEG
+    s32Ret = SAMPLE_VencJencInit_ADV(3, 0, au16Widths, au16Heights,  aenPayloadTypes, AX_FALSE);
     if (AX_SUCCESS != s32Ret) {
         W_LOGE("SAMPLE_VencJencInit_ADV failed, s32Ret=0x%x", s32Ret);
         return s32Ret;
     }
-     s32Ret = SAMPLE_VencInitChannelNoThread(W_VENC_CHNID_JPEG,
-                                            gPipelineAttr.tFilter[3][0].nDstPicWidth,
-                                            gPipelineAttr.tFilter[3][0].nDstPicHeight,
-                                            PT_JPEG);
-    if (AX_SUCCESS != s32Ret) {
-        W_LOGE("SAMPLE_VencInitChannelNoThread jpeg failed, s32Ret=0x%x", s32Ret);
-        return s32Ret;
-    }
+
     g_bJpegVencChnInited = AX_TRUE;
     W_LOGI("VENC init success: 3 channels (H26x, H26x, JPEG) allocated.");
     s32Ret = AX_IVPS_StartGrp(tVinParam.nGrpId);
@@ -1570,7 +1626,7 @@ static AX_S32 W_SS_BaseModuleDeInit()
 
     W_LOGI("Axera BaseModuleDeInit Start (Cleanup)...\n");
      if (g_bJpegVencChnInited == AX_TRUE) {
-        COMMON_VENC_Stop(W_VENC_CHNID_JPEG);
+        //COMMON_VENC_Stop(W_VENC_CHNID_JPEG);
         g_bJpegVencChnInited = AX_FALSE;
     }
     SAMPLE_VencDeinit(); 
@@ -1711,8 +1767,8 @@ int W_SS_Video_GetVencRes(W_S32 s32Chn, W_S32 *pS32Width, W_S32 *pS32Height)
     else if (s32Chn == W_VENC_CHNID_JPEG) // 抓拍流
     {
         /* 从 gPipelineAttr.tFilter[3][0] (Channel 2 Filter 0) 获取分辨率 */
-        *pS32Width = gPipelineAttr.tFilter[3][0].nDstPicWidth;
-        *pS32Height = gPipelineAttr.tFilter[3][0].nDstPicHeight;
+        *pS32Width = gPipelineAttr.tFilter[2][0].nDstPicWidth;
+        *pS32Height = gPipelineAttr.tFilter[2][0].nDstPicHeight;
         W_LOGD("GetVencRes JPEG Chn2: %dx%d\n", *pS32Width, *pS32Height);
     }
     else
@@ -1734,6 +1790,7 @@ W_BOOL W_SS_Video_Start(W_ST_VidEncCfg *pStMainCfg, W_ST_VidEncCfg *pStSubCfg, W
 {
     gExternParam.bEnable=AX_TRUE;
     W_BOOL bRet = W_FALSE;
+    g_bSnapshotPipelineReady = AX_FALSE;
     memcpy(&g_stVideoCfg[0], pStMainCfg, sizeof(W_ST_VidEncCfg));
     memcpy(&g_stVideoCfg[1], pStSubCfg, sizeof(W_ST_VidEncCfg));
 
@@ -1886,6 +1943,7 @@ W_S32 W_SS_Video_Snapshot(W_S8 *ps8FileName)
     W_S32 s32Ret = -1;
 #if ENABLE_VENC_JPEG
     pthread_mutex_lock(&g_stJpegState.jpegMutex);
+    W_SS_Video_WaitSnapshotReady();
     s32Ret = W_SS_Jpeg_SaveFile(ps8FileName);
     pthread_mutex_unlock(&g_stJpegState.jpegMutex);
 #endif

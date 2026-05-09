@@ -80,6 +80,10 @@ AX_U16                      g_ptrDefaultSharpness[16];
 AX_U32                      g_ptrDefaultBrightness[16];
 AX_U32                      g_ptrDefaultContrast[16];
 AX_U8                       g_ptrDefaultSaturation[16];
+AX_U16                      g_ptrRuntimeSharpness[16];
+AX_U32                      g_ptrRuntimeBrightness[16];
+AX_U32                      g_ptrRuntimeContrast[16];
+AX_U8                       g_ptrRuntimeSaturation[16];
 W_S32                       g_defaultWBRgain=-1;
 W_S32                       g_defaultWBBgain=-1;
 
@@ -96,6 +100,45 @@ static W_S32 _W_ClampS32(W_S32 s32Val, W_S32 s32Min, W_S32 s32Max)
         return s32Max;
     }
     return s32Val;
+}
+
+static AX_U16 _W_ClampU16FromFloat(float fVal, AX_U16 u16Max)
+{
+    if (fVal < 0.0f) {
+        return 0;
+    }
+
+    if (fVal > (float)u16Max) {
+        return u16Max;
+    }
+
+    return (AX_U16)fVal;
+}
+
+static AX_U32 _W_ClampU32FromFloat(float fVal, AX_U32 u32Max)
+{
+    if (fVal < 0.0f) {
+        return 0;
+    }
+
+    if (fVal > (float)u32Max) {
+        return u32Max;
+    }
+
+    return (AX_U32)fVal;
+}
+
+static AX_U8 _W_ClampU8FromFloat(float fVal, AX_U8 u8Max)
+{
+    if (fVal < 0.0f) {
+        return 0;
+    }
+
+    if (fVal > (float)u8Max) {
+        return u8Max;
+    }
+
+    return (AX_U8)fVal;
 }
 
 static AX_U16 _W_AxBrightnessFromUi(W_S32 s32Brightness)
@@ -399,8 +442,8 @@ static W_VOID* W_ISP_SoftDayNightSwitchTaskRoutine(W_VOID *pvArg)
     double dAWBN2DThd = 0.0, dAwbScore = 0.0;
 
 
-    W_ISP_SetDayNightMode(1);
-    u8LastMode = 1;
+   // W_ISP_SetDayNightMode(1);
+    u8LastMode = 0;
     char acThreadName[64]={0};
     snprintf(acThreadName, sizeof(acThreadName)-1, "DayNightSwitch");
     pthread_setname_np(pthread_self(), acThreadName);
@@ -543,48 +586,60 @@ static W_VOID* W_ISP_SoftDayNightSwitchTaskRoutine(W_VOID *pvArg)
 //获取当前图像亮度的“增益等级”（Gain Index）
 
 //动态调整摄像头的锐度 根据当前环境的增益档位（Gain Index），按比例缩放整条锐度曲线。
+
 W_BOOL W_SS_ISP_SetSharpness(W_S32 *pS32Sharpness, W_S32 num)
 {
-    AX_ISP_IQ_SHARPEN_PARAM_T   stSharpness;
-    AX_S32 s32Ret = AX_FAILURE, s32GainIndex=0;
-    float fRatio=0, fSharpness=0, fSharpnessDef=0;
+    AX_ISP_IQ_SHARPEN_PARAM_T stSharpness;
+    AX_S32 s32Ret = AX_FAILURE;
+    AX_S32 s32GainIndex = 0;
+    float fRatio = 0.0f, fSharpness = 0.0f, fSharpnessDef = 0.0f;
+
+    if (!pS32Sharpness) {
+        W_LOGE("null input pointer.\n");
+        return W_FALSE;
+    }
 
     s32Ret = AX_ISP_IQ_GetSharpenParam(0, &stSharpness);
-    if(AX_SUCCESS != s32Ret)
+    if (AX_SUCCESS != s32Ret)
     {
         W_LOGE("MI_ISP_IQ_GetSharpness fail:0x%x\n", s32Ret);
         return W_FALSE;
     }
 
-    if(num==0)  //恢复默认值
+    if (num == 0)
     {
-        W_LOGI("Restore Sharpness to default shadow table.\n");   
-    }
-
-    else if(num==1) //设置当前gain对应的值
-    {
-        s32GainIndex = W_SS_ISP_GetGainIndex();
-        fSharpness = pS32Sharpness[0];
-        fSharpness *= 1023;
-        fSharpness /= 100;
-
-        fSharpnessDef = g_ptrDefaultSharpness[s32GainIndex];
-        fRatio = fSharpnessDef/fSharpness;
-
-        for(int i=0; i< 16; i++)
+        for (int i = 0; i < W_ISP_GAIN_STEP_NUM; i++)
         {
-            
-            fSharpnessDef = g_ptrDefaultSharpness[i];
-            float fNewval=(float)fSharpnessDef/fRatio;
-            g_ptrDefaultSharpness[i]= (AX_U16)(fNewval>1023?1023:fNewval);
-
+            g_ptrRuntimeSharpness[i] = g_ptrDefaultSharpness[i];
         }
     }
-    else if(num == 16)  //设置所有gain对应的值(程序启动时)
+    else if (num == 1)
     {
-        for(int i=0; i< 16; i++)
+        s32GainIndex = W_SS_ISP_GetGainIndex();
+        if (s32GainIndex < 0 || s32GainIndex >= W_ISP_GAIN_STEP_NUM) {
+            W_LOGE("invalid gain index: %d\n", s32GainIndex);
+            return W_FALSE;
+        }
+
+        fSharpness = (float)pS32Sharpness[0] * 1023.0f / 100.0f;
+        if (fSharpness <= 0.0f) {
+            fSharpness = 1.0f;
+        }
+
+        fSharpnessDef = (float)g_ptrDefaultSharpness[s32GainIndex];
+        fRatio = fSharpnessDef / fSharpness;
+
+        for (int i = 0; i < W_ISP_GAIN_STEP_NUM; i++)
         {
-            g_ptrDefaultSharpness[i] = pS32Sharpness[i];
+            fSharpnessDef = (float)g_ptrDefaultSharpness[i];
+            g_ptrRuntimeSharpness[i] = _W_ClampU16FromFloat(fSharpnessDef / fRatio, 1023);
+        }
+    }
+    else if (num == W_ISP_GAIN_STEP_NUM)
+    {
+        for (int i = 0; i < W_ISP_GAIN_STEP_NUM; i++)
+        {
+            g_ptrRuntimeSharpness[i] = (AX_U16)_W_ClampS32(pS32Sharpness[i], 0, 1023);
         }
     }
     else
@@ -593,17 +648,19 @@ W_BOOL W_SS_ISP_SetSharpness(W_S32 *pS32Sharpness, W_S32 num)
         return W_FALSE;
     }
 
-    s32GainIndex=W_SS_ISP_GetGainIndex();
-    AX_U16 u16TargetGain=g_ptrDefaultSharpness[s32GainIndex];
-    stSharpness.tManualParam.nShpExtraGain = (AX_U8)(u16TargetGain / 4);
+    s32GainIndex = W_SS_ISP_GetGainIndex();
+    if (s32GainIndex < 0 || s32GainIndex >= W_ISP_GAIN_STEP_NUM) {
+        W_LOGE("invalid gain index: %d\n", s32GainIndex);
+        return W_FALSE;
+    }
 
+    stSharpness.tManualParam.nShpExtraGain = (AX_U8)(g_ptrRuntimeSharpness[s32GainIndex] / 4);
     s32Ret = AX_ISP_IQ_SetSharpenParam(0, &stSharpness);
-
-    if(s32Ret == AX_SUCCESS)
+    if (s32Ret == AX_SUCCESS)
     {
-        for(int i=0; i< 16; i++)
+        for (int i = 0; i < W_ISP_GAIN_STEP_NUM; i++)
         {
-            pS32Sharpness[i] = g_ptrDefaultSharpness[i];
+            pS32Sharpness[i] = g_ptrRuntimeSharpness[i];
         }
         return W_TRUE;
     }
@@ -613,56 +670,79 @@ W_BOOL W_SS_ISP_SetSharpness(W_S32 *pS32Sharpness, W_S32 num)
 
 W_BOOL W_SS_ISP_GetSharpness(W_U32 *pU32Sharpness)
 {
-    AX_S32 s32GainIndex=0,s32Ret=AX_FAILURE;
-    AX_ISP_IQ_SHARPEN_PARAM_T   stSharpness;
-    s32Ret=AX_ISP_IQ_GetSharpenParam(0, &stSharpness);
-    if(s32Ret == AX_SUCCESS)
-    {
-        AX_U32 u32RawVal=(AX_U32)stSharpness.tManualParam.nShpExtraGain;
-        *pU32Sharpness=(u32RawVal*4*100)/1023;
-        if(*pU32Sharpness>100) *pU32Sharpness=100;
+    AX_S32 s32GainIndex = W_SS_ISP_GetGainIndex();
 
-        return W_TRUE;
+    if (!pU32Sharpness) {
+        W_LOGE("null output pointer.\n");
+        return W_FALSE;
     }
-    W_LOGE("AX_ISP_IQ_GetSharpenParam fail: 0x%x\n", s32Ret);
-    return W_FALSE;
+
+    if (s32GainIndex < 0 || s32GainIndex >= W_ISP_GAIN_STEP_NUM) {
+        W_LOGE("invalid gain index: %d\n", s32GainIndex);
+        return W_FALSE;
+    }
+
+    *pU32Sharpness = (g_ptrRuntimeSharpness[s32GainIndex] * 100) / 1023;
+    if (*pU32Sharpness > 100) {
+        *pU32Sharpness = 100;
+    }
+
+    return W_TRUE;
 }
 
 W_BOOL W_SS_ISP_SetBrightness(W_S32 *pS32Brightness, W_S32 num)
 {
-    AX_ISP_IQ_YCPROC_PARAM_T  stYcProc;
-    AX_S32 s32Ret = AX_FAILURE, s32GainIndex=0;
-    float fRatio=0, fBrightness=0, fBrightnessDef=0;
+    AX_ISP_IQ_YCPROC_PARAM_T stYcProc;
+    AX_S32 s32Ret = AX_FAILURE;
+    AX_S32 s32GainIndex = 0;
+    float fRatio = 0.0f, fBrightness = 0.0f, fBrightnessDef = 0.0f;
 
-    s32Ret=AX_ISP_IQ_GetYcprocParam(0, &stYcProc);
-    if(AX_SUCCESS != s32Ret)
+    if (!pS32Brightness) {
+        W_LOGE("null input pointer.\n");
+        return W_FALSE;
+    }
+
+    s32Ret = AX_ISP_IQ_GetYcprocParam(0, &stYcProc);
+    if (AX_SUCCESS != s32Ret)
     {
         W_LOGE("MI_ISP_IQ_GetBrightness fail:0x%x\n", s32Ret);
         return W_FALSE;
     }
 
-    if(num==0)  //恢复默认值
+    if (num == 0)
     {
-        W_LOGI("Restore Brightness to default.\n");
-    }
-    else if(num==1) //设置当前gain对应的值
-    {
-        s32GainIndex = W_SS_ISP_GetGainIndex();
-        fBrightness = pS32Brightness[0];
-        fBrightnessDef = g_ptrDefaultBrightness[s32GainIndex];
-        fRatio = fBrightnessDef/fBrightness;
-
-        for(int i=0; i< 16; i++)
+        for (int i = 0; i < W_ISP_GAIN_STEP_NUM; i++)
         {
-            float fNewVal = (float)g_ptrDefaultBrightness[i] / fRatio;
-            g_ptrDefaultBrightness[i] = (AX_U32)(fNewVal > 100 ? 100 : fNewVal);
+            g_ptrRuntimeBrightness[i] = g_ptrDefaultBrightness[i];
         }
     }
-    else if(num == 16) //设置所有gain对应的值(程序启动时)
+    else if (num == 1)
     {
-        for(int i=0; i< 16; i++)
+        s32GainIndex = W_SS_ISP_GetGainIndex();
+        if (s32GainIndex < 0 || s32GainIndex >= W_ISP_GAIN_STEP_NUM) {
+            W_LOGE("invalid gain index: %d\n", s32GainIndex);
+            return W_FALSE;
+        }
+
+        fBrightness = (float)pS32Brightness[0];
+        if (fBrightness <= 0.0f) {
+            fBrightness = 1.0f;
+        }
+
+        fBrightnessDef = (float)g_ptrDefaultBrightness[s32GainIndex];
+        fRatio = fBrightnessDef / fBrightness;
+
+        for (int i = 0; i < W_ISP_GAIN_STEP_NUM; i++)
         {
-            g_ptrDefaultBrightness[i] = (AX_U32)pS32Brightness[i];        
+            fBrightnessDef = (float)g_ptrDefaultBrightness[i];
+            g_ptrRuntimeBrightness[i] = _W_ClampU32FromFloat(fBrightnessDef / fRatio, 100);
+        }
+    }
+    else if (num == W_ISP_GAIN_STEP_NUM)
+    {
+        for (int i = 0; i < W_ISP_GAIN_STEP_NUM; i++)
+        {
+            g_ptrRuntimeBrightness[i] = (AX_U32)_W_ClampS32(pS32Brightness[i], 0, 100);
         }
     }
     else
@@ -671,24 +751,18 @@ W_BOOL W_SS_ISP_SetBrightness(W_S32 *pS32Brightness, W_S32 num)
         return W_FALSE;
     }
 
-
     s32GainIndex = W_SS_ISP_GetGainIndex();
-    AX_U32 u32TargetBrightness = g_ptrDefaultBrightness[s32GainIndex];
-       /* 
-     * 数值映射转换说明：
-     * Axera nYcprocBrightness 精度是 U4.8 (即 256 代表 1.0 倍)
-     * 范围是 [0, 4095]
-     * SigmaStar 的 50 是标准亮度，对应 Axera 的 256。
-     * 映射公式：Axera_Val = SigmaStar_Val * (256 / 50) = SigmaStar_Val * 5.12
-     */
-    stYcProc.tManualParam.nYcprocBrightness = (AX_U16)(u32TargetBrightness * 5.12f);
-    
+    if (s32GainIndex < 0 || s32GainIndex >= W_ISP_GAIN_STEP_NUM) {
+        W_LOGE("invalid gain index: %d\n", s32GainIndex);
+        return W_FALSE;
+    }
+
+    stYcProc.tManualParam.nYcprocBrightness = (AX_U16)(g_ptrRuntimeBrightness[s32GainIndex] * 5.12f);
     s32Ret = AX_ISP_IQ_SetYcprocParam(0, &stYcProc);
-    
-    if(s32Ret == AX_SUCCESS)
+    if (s32Ret == AX_SUCCESS)
     {
-        for(int i = 0; i < 16; i++) {
-            pS32Brightness[i] = (W_S32)g_ptrDefaultBrightness[i];
+        for (int i = 0; i < W_ISP_GAIN_STEP_NUM; i++) {
+            pS32Brightness[i] = (W_S32)g_ptrRuntimeBrightness[i];
         }
         return W_TRUE;
     }
@@ -698,60 +772,75 @@ W_BOOL W_SS_ISP_SetBrightness(W_S32 *pS32Brightness, W_S32 num)
 
 W_BOOL W_SS_ISP_GetBrightness(W_U32 *pU32Brightness)
 {
-    AX_S32 s32GainIndex=0,s32Ret=AX_FAILURE;
-    AX_ISP_IQ_YCPROC_PARAM_T stYcProc;
-    s32Ret=AX_ISP_IQ_GetYcprocParam(0, &stYcProc);
-    if( s32Ret == AX_SUCCESS)
-    {    // 读取当前硬件的亮度原始值 (nYcprocBrightness, U4.8 格式)
-        AX_U32 u32RawVal = (AX_U32)stYcProc.tManualParam.nYcprocBrightness;
-         *pU32Brightness = (AX_U32)(u32RawVal / 5.12f);
-        // 边界保护
-        if (*pU32Brightness > 100) *pU32Brightness = 100;
+    AX_S32 s32GainIndex = W_SS_ISP_GetGainIndex();
 
-        return W_TRUE;
+    if (!pU32Brightness) {
+        W_LOGE("null output pointer.\n");
+        return W_FALSE;
     }
-    W_LOGE("AX_ISP_IQ_GetYcprocParam fail: 0x%x\n", s32Ret);
-    return W_FALSE;
+
+    if (s32GainIndex < 0 || s32GainIndex >= W_ISP_GAIN_STEP_NUM) {
+        W_LOGE("invalid gain index: %d\n", s32GainIndex);
+        return W_FALSE;
+    }
+
+    *pU32Brightness = g_ptrRuntimeBrightness[s32GainIndex];
+    return W_TRUE;
 }
 
 W_BOOL W_SS_ISP_SetContrast(W_S32 *pS32Contrast, W_S32 num)
 {
     AX_ISP_IQ_YCPROC_PARAM_T stYcProc;
-    AX_S32 s32Ret = AX_FAILURE, s32GainIndex=0;
-    float fRatio=0, fContrast=0, fContrastDef=0;
+    AX_S32 s32Ret = AX_FAILURE;
+    AX_S32 s32GainIndex = 0;
+    float fRatio = 0.0f, fContrast = 0.0f, fContrastDef = 0.0f;
+
+    if (!pS32Contrast) {
+        W_LOGE("null input pointer.\n");
+        return W_FALSE;
+    }
 
     s32Ret = AX_ISP_IQ_GetYcprocParam(0, &stYcProc);
-    if(AX_SUCCESS != s32Ret)
+    if (AX_SUCCESS != s32Ret)
     {
         W_LOGE("MI_ISP_IQ_GetContrast fail:0x%x\n", s32Ret);
         return W_FALSE;
     }
 
-    if(num==0)
+    if (num == 0)
     {
-        for(int i=0; i< 16; i++)
+        for (int i = 0; i < W_ISP_GAIN_STEP_NUM; i++)
         {
-            W_LOGI("Restore Contrast to default.\n");        
+            g_ptrRuntimeContrast[i] = g_ptrDefaultContrast[i];
         }
     }
-    else if(num==1)
+    else if (num == 1)
     {
         s32GainIndex = W_SS_ISP_GetGainIndex();
-        fContrast = pS32Contrast[0];
-        fContrastDef = g_ptrDefaultContrast[s32GainIndex];
-        fRatio = fContrastDef/fContrast;
+        if (s32GainIndex < 0 || s32GainIndex >= W_ISP_GAIN_STEP_NUM) {
+            W_LOGE("invalid gain index: %d\n", s32GainIndex);
+            return W_FALSE;
+        }
 
-        for(int i=0; i< 16; i++)
+        fContrast = (float)pS32Contrast[0];
+        if (fContrast <= 0.0f) {
+            fContrast = 1.0f;
+        }
+
+        fContrastDef = (float)g_ptrDefaultContrast[s32GainIndex];
+        fRatio = fContrastDef / fContrast;
+
+        for (int i = 0; i < W_ISP_GAIN_STEP_NUM; i++)
         {
-            float fNewVal = (float)g_ptrDefaultContrast[i] / fRatio;
-            g_ptrDefaultContrast[i] = (AX_U32)(fNewVal > 100 ? 100 : fNewVal);
+            fContrastDef = (float)g_ptrDefaultContrast[i];
+            g_ptrRuntimeContrast[i] = _W_ClampU32FromFloat(fContrastDef / fRatio, 100);
         }
     }
-    else if(num == 16)
+    else if (num == W_ISP_GAIN_STEP_NUM)
     {
-        for(int i=0; i< 16; i++)
+        for (int i = 0; i < W_ISP_GAIN_STEP_NUM; i++)
         {
-            g_ptrDefaultContrast[i] = (AX_U32)pS32Contrast[i];
+            g_ptrRuntimeContrast[i] = (AX_U32)_W_ClampS32(pS32Contrast[i], 0, 100);
         }
     }
     else
@@ -761,25 +850,17 @@ W_BOOL W_SS_ISP_SetContrast(W_S32 *pS32Contrast, W_S32 num)
     }
 
     s32GainIndex = W_SS_ISP_GetGainIndex();
-    AX_U32 u32TargetContrast = g_ptrDefaultContrast[s32GainIndex];
+    if (s32GainIndex < 0 || s32GainIndex >= W_ISP_GAIN_STEP_NUM) {
+        W_LOGE("invalid gain index: %d\n", s32GainIndex);
+        return W_FALSE;
+    }
 
-    /* 
-     * 数值映射说明：
-     * SigmaStar 对比度通常是 0-100。
-     * Axera nYcprocContrast 是 S4.8 精度 (即 256 代表 1.0 倍增益)。
-     * 映射公式：Axera_Contrast = SigmaStar_Val * (256 / 50) = SigmaStar_Val * 5.12
-     * 这样：50(中性) -> 256(1.0倍), 100(强对比) -> 512(2.0倍)
-     */
-    stYcProc.tManualParam.nYcprocContrast = (AX_S16)(u32TargetContrast * 5.12f);
-
-    // 3. 执行硬件设置
+    stYcProc.tManualParam.nYcprocContrast = (AX_S16)(g_ptrRuntimeContrast[s32GainIndex] * 5.12f);
     s32Ret = AX_ISP_IQ_SetYcprocParam(0, &stYcProc);
-    
-    if(s32Ret == AX_SUCCESS)
+    if (s32Ret == AX_SUCCESS)
     {
-        // 回填影子表数据给调用者
-        for(int i = 0; i < 16; i++) {
-            pS32Contrast[i] = (W_S32)g_ptrDefaultContrast[i];
+        for (int i = 0; i < W_ISP_GAIN_STEP_NUM; i++) {
+            pS32Contrast[i] = (W_S32)g_ptrRuntimeContrast[i];
         }
         return W_TRUE;
     }
@@ -789,65 +870,95 @@ W_BOOL W_SS_ISP_SetContrast(W_S32 *pS32Contrast, W_S32 num)
 
 W_BOOL W_SS_ISP_GetContrast(W_U32 *pU32Contrast)
 {
-    AX_S32 s32GainIndex=0,s32Ret=AX_FAILURE;
-    AX_ISP_IQ_YCPROC_PARAM_T stYcProc;
-    s32Ret=AX_ISP_IQ_GetYcprocParam(0, &stYcProc);
-    if(s32Ret == AX_SUCCESS)
-    {    // 读取当前硬件的亮度原始值 (nYcprocContrast, U4.8 格式)
-        AX_U32 u32RawVal = (AX_U32)stYcProc.tManualParam.nYcprocContrast;
-         *pU32Contrast = (AX_U32)(u32RawVal / 5.12f);
-        // 边界保护
-        if (*pU32Contrast > 100) *pU32Contrast = 100;
+    AX_S32 s32GainIndex = W_SS_ISP_GetGainIndex();
 
-        return W_TRUE;
+    if (!pU32Contrast) {
+        W_LOGE("null output pointer.\n");
+        return W_FALSE;
     }
-    W_LOGE("AX_ISP_IQ_GetYcprocParam fail: 0x%x\n", s32Ret);
-    return W_FALSE;
+
+    if (s32GainIndex < 0 || s32GainIndex >= W_ISP_GAIN_STEP_NUM) {
+        W_LOGE("invalid gain index: %d\n", s32GainIndex);
+        return W_FALSE;
+    }
+
+    *pU32Contrast = g_ptrRuntimeContrast[s32GainIndex];
+    return W_TRUE;
 }
 
 W_BOOL W_SS_ISP_SetSaturation(W_S32 *pS32Saturation, W_S32 num)
 {
-    AX_ISP_IQ_YCPROC_PARAM_T stYcProc; // 使用 YCPROC 结构体
+    AX_ISP_IQ_YCPROC_PARAM_T stYcProc;
     AX_S32 s32Ret = AX_FAILURE;
     AX_S32 s32GainIndex = 0;
     AX_U8 nPipeId = 0;
+    float fRatio = 0.0f, fSaturation = 0.0f, fSaturationDef = 0.0f;
 
-    // 1. 获取当前 YCPROC 参数 (保留亮度、对比度等其他设置)
+    if (!pS32Saturation) {
+        W_LOGE("null input pointer.\n");
+        return W_FALSE;
+    }
+
     s32Ret = AX_ISP_IQ_GetYcprocParam(nPipeId, &stYcProc);
-    if(AX_SUCCESS != s32Ret)
+    if (AX_SUCCESS != s32Ret)
     {
         W_LOGE("AX_ISP_IQ_GetYcprocParam fail: 0x%x\n", s32Ret);
         return W_FALSE;
     }
 
-    if(num == 16) // 恢复默认值
+    if (num == 0)
     {
-         // 同步 16 档母本数据
-        for(int i = 0; i < 16; i++) g_ptrDefaultSaturation[i] = (AX_U8)pS32Saturation[i];
-        return W_TRUE;
+        for (int i = 0; i < W_ISP_GAIN_STEP_NUM; i++)
+        {
+            g_ptrRuntimeSaturation[i] = g_ptrDefaultSaturation[i];
+        }
     }
-    else if(num == 1) // 比例缩放：基于当前点，同比例调整整条曲线
+    else if (num == 1)
     {
         s32GainIndex = W_SS_ISP_GetGainIndex();
-        
-        float fUserSatSS = (float)pS32Saturation[0] * 127.0f / 100.0f;
-        if (fUserSatSS <= 0) fUserSatSS = 1.0f; // 防 0 除
+        if (s32GainIndex < 0 || s32GainIndex >= W_ISP_GAIN_STEP_NUM) {
+            W_LOGE("invalid gain index: %d\n", s32GainIndex);
+            return W_FALSE;
+        }
 
-        float fBaseCur = (float)g_ptrDefaultSaturation[s32GainIndex];
-        float fRatio = fBaseCur / fUserSatSS;
+        fSaturation = (float)pS32Saturation[0] * 127.0f / 100.0f;
+        if (fSaturation <= 0.0f) {
+            fSaturation = 1.0f;
+        }
 
-        float fFinalSS = (float)g_ptrDefaultSaturation[s32GainIndex] / fRatio;
-        
-        AX_U32 u32MappedSat = (AX_U32)(fFinalSS * 128.0f);
-        if (u32MappedSat > 65535) u32MappedSat = 65535;
+        fSaturationDef = (float)g_ptrDefaultSaturation[s32GainIndex];
+        fRatio = fSaturationDef / fSaturation;
 
-        stYcProc.tManualParam.nYcprocSat = (AX_U16)u32MappedSat;
+        for (int i = 0; i < W_ISP_GAIN_STEP_NUM; i++)
+        {
+            fSaturationDef = (float)g_ptrDefaultSaturation[i];
+            g_ptrRuntimeSaturation[i] = _W_ClampU8FromFloat(fSaturationDef / fRatio, 127);
+        }
+    }
+    else if (num == W_ISP_GAIN_STEP_NUM)
+    {
+        for (int i = 0; i < W_ISP_GAIN_STEP_NUM; i++)
+        {
+            g_ptrRuntimeSaturation[i] = (AX_U8)_W_ClampS32(pS32Saturation[i], 0, 127);
+        }
+    }
+    else
+    {
+        W_LOGE("invalid input num.\n");
+        return W_FALSE;
     }
 
-    // 2. 写入硬件
+    s32GainIndex = W_SS_ISP_GetGainIndex();
+    if (s32GainIndex < 0 || s32GainIndex >= W_ISP_GAIN_STEP_NUM) {
+        W_LOGE("invalid gain index: %d\n", s32GainIndex);
+        return W_FALSE;
+    }
+
+    stYcProc.tManualParam.nYcprocSat = (AX_U16)(g_ptrRuntimeSaturation[s32GainIndex] * 128);
     if (AX_ISP_IQ_SetYcprocParam(nPipeId, &stYcProc) == AX_SUCCESS) {
-        // 同步回传数据（仅用于 UI 刷新显示）
-        pS32Saturation[0] = (W_S32)stYcProc.tManualParam.nYcprocSat; // 示例
+        for (int i = 0; i < W_ISP_GAIN_STEP_NUM; i++) {
+            pS32Saturation[i] = g_ptrRuntimeSaturation[i];
+        }
         return W_TRUE;
     }
     return W_FALSE;
@@ -855,33 +966,24 @@ W_BOOL W_SS_ISP_SetSaturation(W_S32 *pS32Saturation, W_S32 num)
 
 W_BOOL W_SS_ISP_GetSaturation(W_U32 *pU32Saturaion)
 {
-    AX_S32 s32Ret=AX_FAILURE;
-    AX_ISP_IQ_YCPROC_PARAM_T stYcProc;
-    // 1. 调用 Axera 接口获取当前生效的 YCPROC 参数
-    s32Ret = AX_ISP_IQ_GetYcprocParam(0, &stYcProc);
-    if (s32Ret == AX_SUCCESS)
-    {
-        // 2. 获取硬件当前的饱和度原始值 (nYcprocSat, U4.12 格式)
-        // 在该格式下，4096 代表 1.0 倍标准饱和度
-        AX_U32 u32RawVal = (AX_U32)stYcProc.tManualParam.nYcprocSat;
+    AX_S32 s32GainIndex = W_SS_ISP_GetGainIndex();
 
-        /* 
-         * 3. 数值还原与换算逻辑：
-         * 我们在 SetSaturation 时定义的映射是：Axera_Val = SigmaStar_Val * 128
-         * 所以现在的还原公式是：SigmaStar_Val = Axera_Val / 128
-         * 转换成百分比公式：(SigmaStar_Val * 100) / 127
-         */
-        AX_U32 u32SSVal = u32RawVal / 128; // 先还原到 0-127 刻度
-        *pU32Saturaion = (u32SSVal * 100) / 127;
-
-        // 边界保护
-        if (*pU32Saturaion > 100) *pU32Saturaion = 100;
-
-        return W_TRUE;
+    if (!pU32Saturaion) {
+        W_LOGE("null output pointer.\n");
+        return W_FALSE;
     }
 
-    W_LOGE("AX_ISP_IQ_GetYcprocParam fail: 0x%x\n", s32Ret);
-    return W_FALSE;
+    if (s32GainIndex < 0 || s32GainIndex >= W_ISP_GAIN_STEP_NUM) {
+        W_LOGE("invalid gain index: %d\n", s32GainIndex);
+        return W_FALSE;
+    }
+
+    *pU32Saturaion = (g_ptrRuntimeSaturation[s32GainIndex] * 100) / 127;
+    if (*pU32Saturaion > 100) {
+        *pU32Saturaion = 100;
+    }
+
+    return W_TRUE;
 }
 
 //曝光补偿
@@ -980,7 +1082,10 @@ W_BOOL W_SS_ISP_SetScene(W_ST_ISPCfg *pStIspCfg)
             g_ptrDefaultBrightness[i]  = 50;   // 0-100 基准
             g_ptrDefaultContrast[i]    = 50;   // 0-100 基准
             g_ptrDefaultSaturation[i]  = 32;   // 按照你之前的 32=1.0x 逻辑
-
+            g_ptrRuntimeSharpness[i]   = g_ptrDefaultSharpness[i];
+            g_ptrRuntimeBrightness[i]  = g_ptrDefaultBrightness[i];
+            g_ptrRuntimeContrast[i]    = g_ptrDefaultContrast[i];
+            g_ptrRuntimeSaturation[i]  = g_ptrDefaultSaturation[i];
             // 切换 Bin 后，运行配置恢复为“使用默认”(-1)
             pStIspCfg->s32Brightness[i] = -1;
             pStIspCfg->s32Contrast[i]   = -1;

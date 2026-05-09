@@ -460,9 +460,10 @@ int main(int argc, char **argv)
         W_LOGE();
         goto MAIN_EXIT_START_MEDIA_SRV_FAIL;
     }
-    
     //抓拍测试 ->输出图片
-    W_SS_Video_Snapshot((W_S8*)"/tmp/test.jpg");
+    // W_SS_Video_Snapshot((W_S8*)"/tmp/test.jpg");
+    // usleep(1000 * 1000);
+    // W_SS_Video_Snapshot((W_S8*)"/tmp/test1.jpg");
     /* 启动进程间通讯服务 */
     ret = W_IPCSSMsgServerSetup(&g_stFRHandler);
     if(W_SUCC != ret)

@@ -238,7 +238,6 @@ W_BOOL W_SS_Media_Start(W_ST_VidEncCfg *pStMainCfg, W_ST_VidEncCfg *pStSubCfg, W
         W_LOGE("start rtsp server fail.\n");
         return W_FALSE;
     }
-    W_LOGE("start rtsp server succ-------------------.\n");
 
     return W_TRUE;
 }

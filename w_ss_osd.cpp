@@ -80,6 +80,7 @@ typedef struct
 static W_SS_OSD_ST g_stSSOsdCfg[W_OSD_PORT_SIZE];
 static W_BOOL g_bOsdStateInited = W_FALSE;
 static W_BOOL g_bOsdPaletteInited = W_FALSE;
+static W_BOOL g_bJpegOsdReady = W_FALSE;
 
 
 static void W_SS_OSD_InitState()
@@ -315,14 +316,17 @@ static void W_SS_OSD_UpdateContent(W_SS_OSD_ST *pstOsdCfg, char *s)
         s32Ret = AX_IVPS_RGN_Update(pstOsdCfg->hRgn[i], &stDisp);
         if (s32Ret == 0)
         {
-            if (bFirstUpdate)
-            {
-                W_LOGI("OSD update success, rgn:%d, bmp:%ux%u, dst:(%u,%u), type:%s\n",
-                       i, ptOsd->u32BmpWidth, ptOsd->u32BmpHeight,
-                       ptOsd->u32DstXoffset, ptOsd->u32DstYoffset,
-                       (char *)pstOsdCfg->stOsdConfig.osdRgn[i].cntType);
-            }
+            // if (bFirstUpdate)
+            // {
+            //     W_LOGI("OSD update success, rgn:%d, bmp:%ux%u, dst:(%u,%u), type:%s\n",
+            //            i, ptOsd->u32BmpWidth, ptOsd->u32BmpHeight,
+            //            ptOsd->u32DstXoffset, ptOsd->u32DstYoffset,
+            //            (char *)pstOsdCfg->stOsdConfig.osdRgn[i].cntType);
+            // }
             pstOsdCfg->bUpdated[i] = W_TRUE;
+            if (pstOsdCfg == &g_stSSOsdCfg[W_OSD_PORT_SCL1]) {
+                g_bJpegOsdReady = W_TRUE;
+            }
         }
         else
         {
@@ -342,6 +346,23 @@ static void *W_SS_OSD_TaskRoutine(void *args)
     char acThreadName[64]={0};
     snprintf(acThreadName, sizeof(acThreadName)-1, "Osd_%p", pstOsdCfg);
     pthread_setname_np(pthread_self(), acThreadName);
+
+    now = time(NULL);
+    if((tm = localtime(&now)) == NULL)
+    {
+        printf("localtime error\n");
+        return NULL;
+    }
+
+    memset(szTime, 0, sizeof(szTime));
+    len = 0;
+    len += sprintf(szTime + len, "%d-", tm->tm_year + 1900);
+    len += sprintf(szTime + len, "%02d-", tm->tm_mon + 1);
+    len += sprintf(szTime + len, "%02d ", tm->tm_mday);
+    len += sprintf(szTime + len, "%02d:", tm->tm_hour);
+    len += sprintf(szTime + len, "%02d:", tm->tm_min);
+    len += sprintf(szTime + len, "%02d", tm->tm_sec);
+    W_SS_OSD_UpdateContent(pstOsdCfg, szTime);
 
     while (pstOsdCfg->bThreadExit==W_FALSE)
     {
@@ -455,6 +476,7 @@ AX_S32 W_SS_OSD_Start(W_ST_OSDCfg *pStOsdCfg)
     }
 
     W_SS_OSD_InitState();
+    g_bJpegOsdReady = W_FALSE;
     if (W_SS_OSD_InitPalette() != AX_SUCCESS)
     {
         return -1;
@@ -562,15 +584,15 @@ AX_S32 W_SS_OSD_Start(W_ST_OSDCfg *pStOsdCfg)
                 continue;
             }
             pstOsdCfg->bRgnAttached[i] = W_TRUE;
-            W_LOGI("OSD attach success, port:%d, rgn:%d, handle:%d, grp:%d, filter:0x%x, type:%s\n",
-                   port, i, pstOsdCfg->hRgn[i], nIvpsGrp, nIvpsFilter,
-                   (char*)pstOsdCfg->stOsdConfig.osdRgn[i].cntType);
+            // W_LOGI("OSD attach success, port:%d, rgn:%d, handle:%d, grp:%d, filter:0x%x, type:%s\n",
+            //        port, i, pstOsdCfg->hRgn[i], nIvpsGrp, nIvpsFilter,
+            //        (char*)pstOsdCfg->stOsdConfig.osdRgn[i].cntType);
 
             /* 初始化自研属性中的锁 */
             pthread_mutex_init(&pstOsdCfg->stDrawTextAttr[i].Osdmutex, NULL);
             pstOsdCfg->bMutexInited[i] = W_TRUE;
 
-                        if (bTimeOsd)
+            if (bTimeOsd)
             {
                 const char *pszInitTime = "1970-01-01 00:00:00";
                 pstOsdCfg->stPreData[i].ptrData = NULL;
@@ -629,6 +651,7 @@ AX_S32 W_SS_OSD_Start(W_ST_OSDCfg *pStOsdCfg)
 AX_S32 W_SS_OSD_Stop()
 {
     W_SS_OSD_InitState();
+    g_bJpegOsdReady = W_FALSE;
     W_S32  i = 0, port = 0;
     W_SS_OSD_ST *pstOsdCfg = NULL;
     AX_S32 nIvpsGrp = -1;
@@ -734,4 +757,9 @@ W_BOOL W_SS_OSD_IsAlive()
     }
 
     return W_TRUE;
+}
+
+W_BOOL W_SS_OSD_IsJpegReady()
+{
+    return g_bJpegOsdReady;
 }

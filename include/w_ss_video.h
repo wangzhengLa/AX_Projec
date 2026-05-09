@@ -37,13 +37,6 @@ extern "C" {
 
 
 
-
-
-
-
-
-
-
 typedef struct {
     AX_BOOL bEnable;
     AX_RTSP_HANDLE pRtspHandle;
@@ -83,7 +76,7 @@ W_BOOL W_SS_OSD_Refresh(W_ST_OSDCfg *pStOsdCfg);
 AX_S32 W_SS_OSD_Start(W_ST_OSDCfg *pStOsdCfg);
 AX_S32 W_SS_OSD_Stop();
 W_BOOL W_SS_OSD_IsAlive();
-
+W_BOOL W_SS_OSD_IsJpegReady();
 
 #ifdef __cplusplus
 #if __cplusplus
