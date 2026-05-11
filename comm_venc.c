@@ -35,6 +35,91 @@ AX_VENC_MOD_ATTR_T stModAttr = {
     .stModThdAttr.bExplicitSched = AX_FALSE,
 };
 
+static SAMPLE_VENC_RC_E SAMPLE_GetRcModeFromVideoCfg(const W_ST_VidEncCfg *pstCfg)
+{
+    if (!pstCfg) {
+        return SAMPLE_RC_CBR;
+    }
+
+    if (pstCfg->s32EncType == W_PT_H265_PLUS) {
+        return SAMPLE_RC_CVBR;
+    }
+
+    return SAMPLE_RC_CBR;
+}
+
+static AX_U16 SAMPLE_GetH264ProfileFromVideoCfg(W_S32 s32Profile)
+{
+    if (s32Profile == AX_VENC_H264_BASE_PROFILE ||
+        s32Profile == AX_VENC_H264_MAIN_PROFILE ||
+        s32Profile == AX_VENC_H264_HIGH_PROFILE) {
+        return (AX_U16)s32Profile;
+    }
+
+    switch (s32Profile) {
+    case 0:
+        return AX_VENC_H264_BASE_PROFILE;
+    case 1:
+        return AX_VENC_H264_MAIN_PROFILE;
+    case 2:
+    default:
+        return AX_VENC_H264_HIGH_PROFILE;
+    }
+}
+
+static AX_VOID SAMPLE_ApplyVideoCfgToVencParams(VENC_CHN chn, AX_PAYLOAD_TYPE_E enType,
+                                                SAMPLE_VENC_CMD_PARA_T *pstPara)
+{
+    const W_ST_VidEncCfg *pstCfg = AX_NULL;
+    AX_U32 u32BitRate = 0;
+
+    if (!pstPara) {
+        return;
+    }
+
+    if (chn != W_VENC_CHNID_MAIN && chn != W_VENC_CHNID_SUB) {
+        return;
+    }
+
+    pstCfg = &g_stVideoCfg[chn];
+    pstPara->rcMode = SAMPLE_GetRcModeFromVideoCfg(pstCfg);
+
+    if (pstCfg->s32FPS > 0) {
+        pstPara->srcFrameRate = (AX_F32)pstCfg->s32FPS;
+        pstPara->dstFrameRate = (AX_F32)pstCfg->s32FPS;
+    }
+
+    if (pstCfg->s32Gop > 0) {
+        pstPara->gopLen = (AX_U32)pstCfg->s32Gop;
+        pstPara->virILen = pstPara->gopLen > 1 ? pstPara->gopLen / 2 : 1;
+    }
+
+    if (pstCfg->s32Bitrate > 0) {
+        u32BitRate = (AX_U32)pstCfg->s32Bitrate;
+        pstPara->bitRate = u32BitRate;
+        pstPara->ltMaxBt = u32BitRate;
+        pstPara->ltMinBt = u32BitRate > 1 ? (u32BitRate * 8 / 10) : 1;
+    }
+
+    if (pstCfg->s32H264MinQP > 0) {
+        pstPara->qpMin = (AX_U32)pstCfg->s32H264MinQP;
+        pstPara->qpMinI = (AX_U32)pstCfg->s32H264MinQP;
+    }
+
+    if (pstCfg->s32H264MaxQP > 0) {
+        pstPara->qpMax = (AX_U32)pstCfg->s32H264MaxQP;
+        pstPara->qpMaxI = (AX_U32)pstCfg->s32H264MaxQP;
+    }
+
+    if (enType == PT_H264) {
+        pstPara->profile = SAMPLE_GetH264ProfileFromVideoCfg(pstCfg->s32H264Profile);
+    }
+
+    W_LOGI("startup venc cfg: chn=%d type=%d rc=%u fps=%.2f gop=%u bitrate=%u profile=%u\n",
+           chn, enType, pstPara->rcMode, pstPara->dstFrameRate,
+           pstPara->gopLen, pstPara->bitRate, pstPara->profile);
+}
+
 static AX_VOID SAMPLE_SetDefaultVencParams(SAMPLE_VENC_CMD_PARA_T *pstPara, AX_U16 width, AX_U16 height)
 {
     AX_S32 i;
@@ -589,10 +674,12 @@ AX_S32 SAMPLE_VencJencInit_ADV(AX_S32 chnNum, AX_S32 u32StartChn, AX_U16 width[I
     {
         memset(&stCmdPara, 0x0, sizeof(SAMPLE_VENC_CMD_PARA_T));
         SAMPLE_SetDefaultVencParams(&stCmdPara, width[i], height[i]);
-        enRcMode = stCmdPara.rcMode;
-
         chn = i + u32StartChn;
-        stCmdPara.profile = AX_VENC_H264_HIGH_PROFILE;
+        SAMPLE_ApplyVideoCfgToVencParams(chn, enType[i], &stCmdPara);
+        enRcMode = stCmdPara.rcMode;
+        if (enType[i] == PT_H264 && stCmdPara.profile == 0) {
+            stCmdPara.profile = AX_VENC_H264_HIGH_PROFILE;
+        }
         s32Ret = COMMON_VENC_Start(chn, enType[i], enRcMode, &stCmdPara);
         if (AX_SUCCESS != s32Ret)
         {

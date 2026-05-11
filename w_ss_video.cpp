@@ -59,7 +59,7 @@
 #define W_MAX_JPEG_FILE_SIZE        (2*1024*1024)
 
 
-#define ENABLE_SS_MD        (0)
+#define ENABLE_SS_MD        (1)
 
 #define W_VENC_CVBR_SHORT_TERM_MAX_BITRATE_NUM          (1)
 #define W_VENC_CVBR_SHORT_TERM_STATS_TIME               (60)    //秒, [1,120]
@@ -121,7 +121,17 @@ static AX_PAYLOAD_TYPE_E W_SS_RtspAudioPayloadType(W_S32 encType)
         return PT_G711A;
     }
 }
-
+static AX_PAYLOAD_TYPE_E W_SS_VideoPayloadType(W_S32 encType)
+{
+    switch (encType) {
+    case W_PT_H265:
+    case W_PT_H265_PLUS:
+        return PT_H265;
+    case W_PT_H264:
+    default:
+        return PT_H264;
+    }
+}
 static AX_U8 W_SS_RtspAudioChannelCount(AX_PAYLOAD_TYPE_E eAudioPt)
 {
     switch (eAudioPt) {
@@ -1433,7 +1443,17 @@ static AX_S32 SampleLinkDeInit(AX_S32 nGrpId, AX_U8 nChnNum)
     return 0;
 }
 
-
+static AX_PAYLOAD_TYPE_E W_SS_RtspVideoPayloadType(W_S32 encType)
+{
+    switch (encType) {
+    case W_PT_H265:
+    case W_PT_H265_PLUS:
+        return PT_H265;
+    case W_PT_H264:
+    default:
+        return PT_H264;
+    }
+}
 AX_S32 SampleRtspInit(AX_S32 nChnNum)
 {
     if (gExternParam.bEnable) {
@@ -1456,7 +1476,7 @@ AX_S32 SampleRtspInit(AX_S32 nChnNum)
             case 0:
                 stAttr[0].nChannel = VencChn;
                 stAttr[0].stVideoAttr.bEnable = AX_TRUE;
-                stAttr[0].stVideoAttr.ePt = PT_H264;
+                stAttr[0].stVideoAttr.ePt = W_SS_RtspVideoPayloadType(g_stVideoCfg[0].s32EncType);
 
                 stAttr[0].stAudioAttr.bEnable = AX_TRUE;
                 stAttr[0].stAudioAttr.ePt = eAudioPt;
@@ -1469,7 +1489,7 @@ AX_S32 SampleRtspInit(AX_S32 nChnNum)
             case 1:
                 stAttr[1].nChannel = VencChn;
                 stAttr[1].stVideoAttr.bEnable = AX_TRUE;
-                stAttr[1].stVideoAttr.ePt = PT_H264;
+                stAttr[1].stVideoAttr.ePt = W_SS_RtspVideoPayloadType(g_stVideoCfg[1].s32EncType);
                 stAttr[1].stAudioAttr.bEnable = AX_TRUE;
                 stAttr[1].stAudioAttr.ePt = eAudioPt;
                 stAttr[1].stAudioAttr.nSampleRate = nAudioSampleRate;
@@ -1481,7 +1501,7 @@ AX_S32 SampleRtspInit(AX_S32 nChnNum)
             case 2:
                 stAttr[2].nChannel = VencChn;
                 stAttr[2].stVideoAttr.bEnable = AX_TRUE;
-                stAttr[2].stVideoAttr.ePt = PT_H264;
+                stAttr[2].stVideoAttr.ePt = PT_JPEG;
                 break;
             default:
                 break;
@@ -1643,17 +1663,19 @@ static AX_S32 W_SS_BaseModuleInit(W_ST_VidEncCfg *pStMainCfg, W_ST_VidEncCfg *pS
     if (AX_SUCCESS != s32Ret) {
         W_LOGE("SAMPLE_IVPS_Init failed, ret:0x%x", s32Ret);
     }
-    AX_U16 au16Widths[3] = {
-        gPipelineAttr.tFilter[1][0].nDstPicWidth, 
-        gPipelineAttr.tFilter[2][0].nDstPicWidth,
-        gPipelineAttr.tFilter[2][0].nDstPicWidth
-    };
-    AX_U16 au16Heights[3] = {
-        gPipelineAttr.tFilter[1][0].nDstPicHeight, 
-        gPipelineAttr.tFilter[2][0].nDstPicHeight,
-        gPipelineAttr.tFilter[2][0].nDstPicHeight
-    };
-    AX_PAYLOAD_TYPE_E aenPayloadTypes[3] = {PT_H264, PT_H264, PT_JPEG}; // 或者 PT_H264, PT_JPEG
+    AX_U16 au16Widths[3]={0};
+    AX_U16 au16Heights[3]={0}; 
+    AX_PAYLOAD_TYPE_E aenPayloadTypes[3];
+    au16Widths[0] = pStMainCfg->s32Width;
+    au16Heights[0] = pStMainCfg->s32Height;
+    au16Widths[1] = pStSubCfg->s32Width;
+    au16Heights[1] = pStSubCfg->s32Height;
+    au16Widths[2] = pStSubCfg->s32Width;
+    au16Heights[2] = pStSubCfg->s32Height;
+    aenPayloadTypes[0] = W_SS_VideoPayloadType(pStMainCfg->s32EncType);
+    aenPayloadTypes[1] = W_SS_VideoPayloadType(pStSubCfg->s32EncType);
+    aenPayloadTypes[2] = PT_JPEG;
+
     s32Ret = SAMPLE_VencJencInit_ADV(3, 0, au16Widths, au16Heights,  aenPayloadTypes, AX_FALSE);
     if (AX_SUCCESS != s32Ret) {
         W_LOGE("SAMPLE_VencJencInit_ADV failed, s32Ret=0x%x", s32Ret);
@@ -2011,6 +2033,8 @@ W_BOOL W_SS_Video_SetOrien(W_BOOL bMirror, W_BOOL bFlip)
         W_LOGE("AX_VIN_SetChnFlip failed,ret=0x%x",s32Ret);
         return W_FALSE;
     }
+    W_LOGI("SetOrien mirror=%d flip=%d\n", bMirror, bFlip);
+
     return W_TRUE;
 }
 

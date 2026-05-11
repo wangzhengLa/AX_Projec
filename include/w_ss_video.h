@@ -43,6 +43,7 @@ typedef struct {
     AX_U32 RunFrmNum;
 } SAMPLE_EXTERN_PARAM_T;
 
+extern W_ST_VidEncCfg g_stVideoCfg[2];
 
 extern SAMPLE_EXTERN_PARAM_T gExternParam;
 int W_Video_MDCfgToJson(const W_DEV_MD_CFG_S *pstMdCfg, char **pJson);

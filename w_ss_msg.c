@@ -212,7 +212,7 @@ static W_S32 W_IPCSSMsgProcGetCenterFlip(W_S32 s32PeerSocket, W_U32 u32MsgType, 
 
 	return W_SUCC;
 }
-
+//画面旋转 180°  中心翻转
 static W_S32 W_IPCSSMsgProcSetCenterFlip(W_S32 s32PeerSocket, W_U32 u32MsgType, W_U32 u32MsgDataLen,
 										W_U8* pu8MsgData, W_VOID *pvUserParam)
 {
@@ -995,7 +995,7 @@ static W_S32 W_IPCSSWriteOSDParams(W_VOID *pvUserParam, W_ST_MsgIPCSSOSDParams *
 		pstOSDParam = &(pstParam->astOSDParam[i]);
 
 		pstCfg->osdRgn[i].enable = pstOSDParam->bEnable;
-		if(pstOSDParam->s32PosX<1920 && pstOSDParam->s32PosY<1080){
+		if(pstOSDParam->s32PosX<2560 && pstOSDParam->s32PosY<1440){
 			pstCfg->osdRgn[i].positonX = pstOSDParam->s32PosX;
 			pstCfg->osdRgn[i].positonY = pstOSDParam->s32PosY;
 		}
@@ -1039,7 +1039,7 @@ static W_S32 W_IPCSSWriteOSDParams(W_VOID *pvUserParam, W_ST_MsgIPCSSOSDParams *
 static W_S32 W_OsdParamsSort(const W_ST_MsgIPCSSOSDParams *pstSrc, W_ST_MsgIPCSSOSDParams *pstDst)
 {
 	W_S32 i = 0, j = 0;
-	W_S32 timeIdx = 0;
+	W_S32 timeIdx = -1;
 
 	if (!pstSrc || !pstDst) {
 		W_LOGE("input is NULL\n");
@@ -1054,7 +1054,8 @@ static W_S32 W_OsdParamsSort(const W_ST_MsgIPCSSOSDParams *pstSrc, W_ST_MsgIPCSS
 		}
 	}
 
-	if (0 == timeIdx) {
+	/* 未找到 time，或 time 本来就在第 0 个，直接保持原顺序 */
+	if (timeIdx <= 0) {
 		memcpy(pstDst, pstSrc, sizeof(W_ST_MsgIPCSSOSDParams));
 		return W_SUCC;
 	}
@@ -1070,6 +1071,7 @@ static W_S32 W_OsdParamsSort(const W_ST_MsgIPCSSOSDParams *pstSrc, W_ST_MsgIPCSS
 
 	return W_SUCC;
 }
+
 
 static W_S32 W_IPCSSMsgProcSetOSDParams(W_S32 s32PeerSocket, W_U32 u32MsgType, W_U32 u32MsgDataLen,
 										W_U8* pu8MsgData, W_VOID *pvUserParam)
