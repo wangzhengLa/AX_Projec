@@ -30,6 +30,18 @@ using namespace std;
 
 static char gStopEventLoop = 0;
 
+static const char* GetRtspStreamName(AX_U32 nChannel)
+{
+    switch (nChannel) {
+    case 0:
+        return "live/main";
+    case 1:
+        return "live/sub";
+    default:
+        return nullptr;
+    }
+}
+
 static AX_BOOL GetIP(AX_CHAR* pOutIPAddress, AX_U32 nLen)
 {
     const std::vector<std::string> vNetType{"eth", "usb"};
@@ -73,6 +85,7 @@ void* RtspServerThreadFunc(void *args)
     auto &pRtspServer = pThis->m_pRtspServer;
     auto &pLiveServerMediaSession = pThis->m_pLiveServerMediaSession;
     auto &stRtspAttr = pThis->m_stRtspAttr;
+    auto &pAuthDB = pThis->m_pAuthDB;
 
     if (nMaxNum > MAX_RTSP_CHANNEL_NUM) {
         *pUEnv << "Rtsp channel exceeded max number" <<"\n";
@@ -82,9 +95,17 @@ void* RtspServerThreadFunc(void *args)
     OutPacketBuffer::maxSize = 700000;
     TaskScheduler* taskSchedular = BasicTaskScheduler::createNew();
     pUEnv = BasicUsageEnvironment::createNew(*taskSchedular);
-    pRtspServer = RTSPServer::createNew(*pUEnv, 8554, NULL);
+    if (pThis->m_szUserName[0] != '\0' && pThis->m_szPassword[0] != '\0') {
+        pAuthDB = new UserAuthenticationDatabase;
+        pAuthDB->addUserRecord(pThis->m_szUserName, pThis->m_szPassword);
+    }
+    pRtspServer = RTSPServer::createNew(*pUEnv, 8554, pAuthDB);
     if(pRtspServer == NULL) {
         *pUEnv << "Failed to create rtsp server ::" << pUEnv->getResultMsg() <<"\n";
+        if (pAuthDB) {
+            delete pAuthDB;
+            pAuthDB = nullptr;
+        }
         return nullptr;
     }
 
@@ -103,7 +124,12 @@ void* RtspServerThreadFunc(void *args)
         auto &nChannel = stRtspAttr[i].nChannel;
         auto &pMediaSession = pLiveServerMediaSession[nChannel];
 
-        sprintf(strStream,"axstream%d", nChannel);
+        const char* pStreamName = GetRtspStreamName(nChannel);
+        if (pStreamName) {
+            strncpy(strStream, pStreamName, sizeof(strStream) - 1);
+        } else {
+            snprintf(strStream, sizeof(strStream), "axstream%d", nChannel);
+        }
         ServerMediaSession* sms = ServerMediaSession::createNew(*pUEnv, strStream, strStream, "Live Stream");
 
         if (stSessionAttr.stVideoAttr.bEnable) {
@@ -141,7 +167,12 @@ void* RtspServerThreadFunc(void *args)
 
     for (AX_S32 i = 0; i < nMaxNum; i++) {
         AX_CHAR strStream[64] = {0};
-        sprintf(strStream, "axstream%d", stRtspAttr[i].nChannel);
+        const char* pStreamName = GetRtspStreamName(stRtspAttr[i].nChannel);
+        if (pStreamName) {
+            strncpy(strStream, pStreamName, sizeof(strStream) - 1);
+        } else {
+            snprintf(strStream, sizeof(strStream), "axstream%d", stRtspAttr[i].nChannel);
+        }
         pRtspServer->deleteServerMediaSession(strStream);
         for (AX_U32 j = 0; j < RTSP_MEDIA_BUTT; j ++) {
             pLiveServerMediaSession[i][j] = nullptr;
@@ -150,6 +181,10 @@ void* RtspServerThreadFunc(void *args)
 
     RTSPServer::close(pRtspServer);
     pRtspServer = nullptr;
+    if (pAuthDB) {
+        delete pAuthDB;
+        pAuthDB = nullptr;
+    }
     pUEnv->reclaim();
     pUEnv = nullptr;
 
@@ -167,6 +202,9 @@ AXRtspServer::AXRtspServer(void)
 
     m_pUEnv       = NULL;
     m_pRtspServer = NULL;
+    m_pAuthDB     = NULL;
+    memset(m_szUserName, 0, sizeof(m_szUserName));
+    memset(m_szPassword, 0, sizeof(m_szPassword));
 
     for (size_t i = 0; i < MAX_RTSP_CHANNEL_NUM; i++) {
         for (size_t j = 0; j < RTSP_MEDIA_BUTT; j ++) {
@@ -179,7 +217,8 @@ AXRtspServer::~AXRtspServer(void)
 {
 }
 
-AX_BOOL AXRtspServer::Init(const RTSP_ATTR_T *pstAttr, AX_S32 nNum, AX_U16 uBasePort)
+AX_BOOL AXRtspServer::Init(const RTSP_ATTR_T *pstAttr, AX_S32 nNum, AX_U16 uBasePort,
+                           const AX_CHAR* pUserName, const AX_CHAR* pPassword)
 {
     if (!pstAttr) {
         COMM_RTSP_PRT("Invalid parameter");
@@ -201,6 +240,12 @@ AX_BOOL AXRtspServer::Init(const RTSP_ATTR_T *pstAttr, AX_S32 nNum, AX_U16 uBase
         return AX_FALSE;
     }
     m_nMaxNum = nNum;
+    memset(m_szUserName, 0, sizeof(m_szUserName));
+    memset(m_szPassword, 0, sizeof(m_szPassword));
+    if (pUserName && pPassword) {
+        strncpy(m_szUserName, pUserName, sizeof(m_szUserName) - 1);
+        strncpy(m_szPassword, pPassword, sizeof(m_szPassword) - 1);
+    }
 
     return AX_TRUE;
 }
@@ -236,4 +281,3 @@ void AXRtspServer::Stop(void)
         pthread_join(m_tidServer, NULL);
     }
 }
-

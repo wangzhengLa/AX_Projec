@@ -122,7 +122,7 @@ FramedSource* AXLiveServerMediaSession::createNewStreamSource(unsigned clientSes
         return H264VideoStreamFramer::createNew(envir(), source);
     } else if (PT_H265 == m_ePt) {
         return H265VideoStreamFramer::createNew(envir(), source);
-    } else if (PT_AAC == m_ePt) {
+    } else if (PT_AAC == m_ePt || PT_AACLC == m_ePt) {
         return ADTSAudioStreamFramer::createNew(envir(), source, m_nSampleRate);
     } else if (PT_G711A == m_ePt) {
         return PCMGenericStreamFramer::createNew(envir(), source, m_nSampleRate);
@@ -154,7 +154,7 @@ RTPSink* AXLiveServerMediaSession::createNewRTPSink(Groupsock* rtpGroupsock, uns
         return H264VideoRTPSink::createNew(envir(), rtpGroupsock, rtpPayloadTypeIfDynamic);
     } else if (PT_H265 == m_ePt) {
         return H265VideoRTPSink::createNew(envir(), rtpGroupsock, rtpPayloadTypeIfDynamic);
-    } else if (PT_AAC == m_ePt) {
+    } else if (PT_AAC == m_ePt || PT_AACLC == m_ePt) {
         return ADTSAudioRTPSink::createNew(envir(), rtpGroupsock, rtpPayloadTypeIfDynamic, m_nSampleRate, m_nChnCnt, m_nAOT);
     } else if (PT_G711A == m_ePt) {
         return PCMGenericRTPSink::createNew(envir(), rtpGroupsock, rtpPayloadTypeIfDynamic, m_nSampleRate, m_nChnCnt, (AX_S32)m_ePt);

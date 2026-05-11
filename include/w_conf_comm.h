@@ -62,7 +62,7 @@ enum {
 #define WDZSVR_SEG_OSS               "[OSS]"
 #define WDZSVR_KEY_ALGOSTATUSURL     "algostatusurl"
 
-#define WDZWEB_CONF_FILE         "/conf/app/webserver.conf"
+#define WDZWEB_CONF_FILE         "/opt/webserver.conf"
 #define WDZWEB_SEG_DEVICE_INFO   "[deviceInfo]"
 #define WDZWEB_KEY_DEVICENAME    "deviceName"
 #define WDZWEB_KEY_ISAPPLYOSD    "isApplyOSD"

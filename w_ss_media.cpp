@@ -16,6 +16,8 @@
 #include "common_venc.h"
 #include "ax_comm_aio.h"
 #include "AXRtspWrapper.h"
+#include "w_conf.h"
+#include "w_conf_comm.h"
 
 
 // #include "mi_ai.h"
@@ -75,15 +77,42 @@ W_ST_VidEncCfg g_pStMainCfg;
 W_ST_VidEncCfg g_pStSubCfg;
 W_ST_AudEncCfg g_pStACfg;
 W_BOOL			g_rtspNeedRestart=W_FALSE;
+W_SS_RtspSrvInfo_t g_rtspHandler;
 
 
 static W_SS_RtspInfo_t g_stRtspInfo[2];
 extern W_BOOL W_SS_Video_FrameConsume(size_t cid, W_S32 s32VideoChn, std::function<void(FramePacketPtr&)> callback);
 extern W_BOOL W_SS_Audio_FrameConsume(size_t cid, W_S32 s32Chn, std::function<void(FramePacketPtr&)> callback);
+extern AX_S32 SampleRtspInit(AX_S32 nChnNum);
 
 
 
 extern SAMPLE_EXTERN_PARAM_T gExternParam; 
+
+static W_BOOL W_SS_Media_LoadUserPasswd()
+{
+    char acUserName[sizeof(g_rtspHandler.acUserName)] = {0};
+    char acPassword[sizeof(g_rtspHandler.acPassword)] = {0};
+
+    if (OVO_CONF_OK != OVOConfReadStrFromFile((char *)WDZWEB_CONF_FILE, WDZWEB_SEG_ACCOUNT,
+            WDZWEB_KEY_USER, acUserName, sizeof(acUserName))) {
+        W_LOGW("read RTSP username from %s failed.\n", WDZWEB_CONF_FILE);
+        return W_FALSE;
+    }
+
+    if (OVO_CONF_OK != OVOConfReadStrFromFile((char *)WDZWEB_CONF_FILE, WDZWEB_SEG_ACCOUNT,
+            WDZWEB_KEY_PASSWORD, acPassword, sizeof(acPassword))) {
+        W_LOGW("read RTSP password from %s failed.\n", WDZWEB_CONF_FILE);
+        return W_FALSE;
+    }
+
+    memset(g_rtspHandler.acUserName, 0, sizeof(g_rtspHandler.acUserName));
+    memset(g_rtspHandler.acPassword, 0, sizeof(g_rtspHandler.acPassword));
+    strncpy(g_rtspHandler.acUserName, acUserName, sizeof(g_rtspHandler.acUserName) - 1);
+    strncpy(g_rtspHandler.acPassword, acPassword, sizeof(g_rtspHandler.acPassword) - 1);
+
+    return W_TRUE;
+}
 static void *W_SS_Rtsp_AudioReadStream(void *args)
 {
     W_SS_RtspInfo_t *pstRtspInfo = (W_SS_RtspInfo_t *)args;
@@ -162,6 +191,15 @@ static W_BOOL W_SS_Rtsp_Start(W_ST_VidEncCfg *pStMainCfg, W_ST_VidEncCfg *pStSub
     memcpy(&g_pStMainCfg, pStMainCfg, sizeof(W_ST_VidEncCfg));
     memcpy(&g_pStSubCfg, pStSubCfg, sizeof(W_ST_VidEncCfg));
     memcpy(&g_pStACfg, pStACfg, sizeof(W_ST_AudEncCfg));
+
+    if (gExternParam.bEnable && gExternParam.pRtspHandle == NULL) {
+        AX_S32 s32Ret = SampleRtspInit(2);
+        if (s32Ret != 0) {
+            W_LOGE("SampleRtspInit fail, ret:0x%x\n", s32Ret);
+            return W_FALSE;
+        }
+    }
+
     for (int i = 0; i < 2; i++)
     {
         g_stRtspInfo[i].streamIndex = i;
@@ -282,9 +320,19 @@ W_BOOL W_SS_Media_IsAlive()
 
 W_BOOL W_SS_Media_GetUserPasswd(char *user, size_t userSize, char *passwd, size_t passwdSize)
 {
+    if (!user || !passwd || userSize == 0 || passwdSize == 0) {
+        return W_FALSE;
+    }
     memset(user, 0, userSize);
     memset(passwd, 0, passwdSize);
-    // strncpy(user, g_rtspHandler.acUserName, userSize-1);
-    // strncpy(passwd, g_rtspHandler.acPassword, passwdSize-1);
+
+    if (g_rtspHandler.acUserName[0] == '\0' || g_rtspHandler.acPassword[0] == '\0') {
+        if (W_SS_Media_LoadUserPasswd() != W_TRUE) {
+            return W_FALSE;
+        }
+    }
+
+    strncpy(user, g_rtspHandler.acUserName, userSize - 1);
+    strncpy(passwd, g_rtspHandler.acPassword, passwdSize - 1);
     return W_TRUE;
 }

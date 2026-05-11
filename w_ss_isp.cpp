@@ -1309,7 +1309,6 @@ W_BOOL W_SS_ISP_GetWhiteBalance(W_ST_ISPCfg *pStIspCfg)
 
 W_BOOL W_SS_ISP_RefreshImageConfig(W_ST_ISPCfg *pStIspCfg)
 {
-    W_LOGE("isp___pstISPCfg->s32EvComp: %d \n", pStIspCfg->s32EvComp);
     if( (W_SS_ISP_SetScene(pStIspCfg) == W_TRUE) &&
         (W_SS_ISP_SetBrightness(pStIspCfg->s32Brightness, pStIspCfg->s32Brightness[0] == -1 ? 0 : 16)==W_TRUE) &&
         (W_SS_ISP_SetContrast(pStIspCfg->s32Contrast, pStIspCfg->s32Contrast[0] == -1 ? 0 :16)) &&

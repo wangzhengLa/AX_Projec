@@ -51,7 +51,8 @@ public:
     virtual ~AXRtspServer(void);
 
 public:
-    AX_BOOL Init(const RTSP_ATTR_T *pstAttr, AX_S32 nNum, AX_U16 uBasePort = 0);
+    AX_BOOL Init(const RTSP_ATTR_T *pstAttr, AX_S32 nNum, AX_U16 uBasePort = 0,
+                 const AX_CHAR* pUserName = NULL, const AX_CHAR* pPassword = NULL);
     AX_BOOL Start(void);
     AX_VOID Stop(void);
     AX_VOID SendNalu(AX_U8 nChn, const AX_U8* pBuf, AX_U32 nLen, AX_U64 nPts = 0, AX_BOOL bIFrame = AX_FALSE);
@@ -65,6 +66,9 @@ public:
 
     AXLiveServerMediaSession* m_pLiveServerMediaSession[MAX_RTSP_CHANNEL_NUM][RTSP_MEDIA_BUTT];
     UsageEnvironment*         m_pUEnv;
+    UserAuthenticationDatabase* m_pAuthDB;
+    AX_CHAR                   m_szUserName[32];
+    AX_CHAR                   m_szPassword[64];
 
 private:
     pthread_t m_tidServer;

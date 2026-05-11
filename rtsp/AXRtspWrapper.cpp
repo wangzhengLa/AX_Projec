@@ -14,7 +14,8 @@
 extern "C"
 {
 
-AX_S32 AX_Rtsp_Init(AX_RTSP_HANDLE *pHandle, const AX_RTSP_ATTR_T *pstAttr, AX_S32 nNum, AX_U16 uBasePort)
+AX_S32 AX_Rtsp_Init(AX_RTSP_HANDLE *pHandle, const AX_RTSP_ATTR_T *pstAttr, AX_S32 nNum,
+                    AX_U16 uBasePort, const AX_CHAR* pUserName, const AX_CHAR* pPassword)
 {
     AX_BOOL bRet = AX_FALSE;
 
@@ -43,7 +44,7 @@ AX_S32 AX_Rtsp_Init(AX_RTSP_HANDLE *pHandle, const AX_RTSP_ATTR_T *pstAttr, AX_S
             stAttr[i].stAudioAttr.nChnCnt = pstAttr[i].stAudioAttr.nChnCnt;
         }
 
-        bRet = rtspServer->Init(&stAttr[0], nNum, uBasePort);
+        bRet = rtspServer->Init(&stAttr[0], nNum, uBasePort, pUserName, pPassword);
         if (bRet) {
             *pHandle = (AX_RTSP_HANDLE)rtspServer;
             return 0;

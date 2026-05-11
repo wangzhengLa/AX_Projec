@@ -23,6 +23,7 @@
 #include "w_ss_cfg.h"
 #include "w_ss_isp.h"
 #include "w_ss_video.h"
+#include "w_ss_media.h"
 #include "w_ss_queue.h"
 #include "w_ss_frame_queue.h"
 #include "w_queue.h"
@@ -80,6 +81,61 @@
 #define W_ONVIF_SRV_PORT    -1
 #endif
 SAMPLE_EXTERN_PARAM_T gExternParam;
+extern W_ST_AudEncCfg g_pStACfg;
+
+static AX_U32 W_SS_RtspAudioSampleRate(W_S32 sampleRate)
+{
+    switch (sampleRate) {
+    case W_IPCSS_AU_SAMPERATE_8000:
+    case 8000:
+        return 8000;
+    case W_IPCSS_AU_SAMPERATE_16000:
+    case 16000:
+        return 16000;
+    case W_IPCSS_AU_SAMPERATE_32000:
+    case 32000:
+        return 32000;
+    case W_IPCSS_AU_SAMPERATE_48000:
+    case 48000:
+        return 48000;
+    default:
+        return 16000;
+    }
+}
+
+static AX_PAYLOAD_TYPE_E W_SS_RtspAudioPayloadType(W_S32 encType)
+{
+    switch (encType) {
+    case W_PT_G711A:
+        return PT_G711A;
+    case W_PT_G711U:
+        return PT_G711U;
+    case W_PT_G726:
+        return PT_G726;
+    case W_PT_AAC:
+        return PT_AAC;
+    case W_PT_AACLC:
+        return PT_AACLC;
+    default:
+        W_LOGW("unsupported RTSP audio encType=%d, fallback to G711A\n", encType);
+        return PT_G711A;
+    }
+}
+
+static AX_U8 W_SS_RtspAudioChannelCount(AX_PAYLOAD_TYPE_E eAudioPt)
+{
+    switch (eAudioPt) {
+    case PT_AAC:
+    case PT_AACLC:
+        return 2;
+    case PT_G711A:
+    case PT_G711U:
+    case PT_G726:
+    default:
+        return 1;
+    }
+}
+
 typedef struct W_SS_Video_State{
     W_S32                       videoFrameRate;
     W_S32                       videoBeatCntPre;
@@ -124,6 +180,7 @@ typedef struct W_SS_Jpeg_State{
 }W_SS_JPEG_STATE_ST;
 static AX_BOOL g_bJpegVencChnInited = AX_FALSE;
 static AX_BOOL g_bSnapshotPipelineReady = AX_FALSE;
+static AX_BOOL g_bFirstSnapshotDone = AX_FALSE;
 static AX_CAMERA_T gCams[MAX_CAMERAS] = {0};
 SAMPLE_VIN_PARAM_T tVinParam = {
     CAM_SMARTSENS_SC4336P,
@@ -311,7 +368,8 @@ static int W_SS_Jpeg_SaveFile(char *jpeg_name)
     AX_VENC_RECV_PIC_PARAM_T stRecvParam;
     FILE *fp=NULL;
     AX_BOOL bStreamAcquired = AX_FALSE;
-    AX_BOOL bDiscardedStaleFrame = AX_FALSE;
+    AX_U32 u32DiscardTarget = g_bFirstSnapshotDone == AX_TRUE ? 1 : 3;
+    AX_U32 u32DiscardedFrames = 0;
 
      if (jpeg_name == NULL) {
         W_LOGE("jpeg_name is null");
@@ -328,7 +386,7 @@ static int W_SS_Jpeg_SaveFile(char *jpeg_name)
         return -1;
     }
 
-    stRecvParam.s32RecvPicNum = 2;
+    stRecvParam.s32RecvPicNum = u32DiscardTarget + 1;
     s32Ret = AX_VENC_StartRecvFrame(W_VENC_CHNID_JPEG, &stRecvParam);
    
     if (s32Ret != AX_SUCCESS) {
@@ -337,13 +395,13 @@ static int W_SS_Jpeg_SaveFile(char *jpeg_name)
     }
     usleep(150 * 1000);
     s32Ret = AX_FAILURE;
-    for (int i = 0; i < 16; ++i) {
+    for (int i = 0; i < 24; ++i) {
         memset(&stStream, 0, sizeof(stStream));
         s32Ret = AX_VENC_GetStream(W_VENC_CHNID_JPEG, &stStream, 500);
         if (s32Ret == AX_SUCCESS) {
-            if (bDiscardedStaleFrame == AX_FALSE) {
+            if (u32DiscardedFrames < u32DiscardTarget) {
                 AX_VENC_ReleaseStream(W_VENC_CHNID_JPEG, &stStream);
-                bDiscardedStaleFrame = AX_TRUE;
+                u32DiscardedFrames++;
                 usleep(80 * 1000);
                 continue;
             }
@@ -375,6 +433,7 @@ static int W_SS_Jpeg_SaveFile(char *jpeg_name)
     fflush(fp);
     fclose(fp);
     fp = NULL;
+    g_bFirstSnapshotDone = AX_TRUE;
     W_LOGI("JPEG stream saved: %s (%u bytes)\n", jpeg_name, stStream.stPack.u32Len);    
     ret = 0;
 
@@ -402,7 +461,7 @@ static W_BOOL W_SS_Video_WaitSnapshotReady(void)
         if (bIspReady == W_FALSE && W_SS_ISP_IsAlive() == W_TRUE) {
             bIspReady = W_TRUE;
         }
-        if (bOsdReady == W_FALSE && W_SS_OSD_IsAlive() == W_TRUE) {
+        if (bOsdReady == W_FALSE && W_SS_OSD_IsJpegReady() == W_TRUE) {
             bOsdReady = W_TRUE;
         }
 
@@ -1380,6 +1439,13 @@ AX_S32 SampleRtspInit(AX_S32 nChnNum)
     if (gExternParam.bEnable) {
         AX_S32 VencChn = 0;
         AX_S32 s32Ret = 0;
+        char acRtspUser[32] = {0};
+        char acRtspPasswd[64] = {0};
+        const AX_CHAR* pRtspUser = NULL;
+        const AX_CHAR* pRtspPasswd = NULL;
+        AX_PAYLOAD_TYPE_E eAudioPt = W_SS_RtspAudioPayloadType(g_pStACfg.s32EncType);
+        AX_U8 nAudioChnCnt = W_SS_RtspAudioChannelCount(eAudioPt);
+        AX_U32 nAudioSampleRate = W_SS_RtspAudioSampleRate(g_pStACfg.s32SampleRate);
         AX_RTSP_ATTR_T stAttr[MAX_RTSP_MAX_CHANNEL_NUM];
 
         memset(&stAttr[0], 0x00, sizeof(stAttr));
@@ -1393,18 +1459,24 @@ AX_S32 SampleRtspInit(AX_S32 nChnNum)
                 stAttr[0].stVideoAttr.ePt = PT_H264;
 
                 stAttr[0].stAudioAttr.bEnable = AX_TRUE;
-                stAttr[0].stAudioAttr.ePt = PT_G711A;
-                stAttr[0].stAudioAttr.nSampleRate = 8000;
-                stAttr[0].stAudioAttr.nChnCnt = 2; 
+                stAttr[0].stAudioAttr.ePt = eAudioPt;
+                stAttr[0].stAudioAttr.nSampleRate = nAudioSampleRate;
+                stAttr[0].stAudioAttr.nChnCnt = nAudioChnCnt;
+                if (eAudioPt == PT_AAC || eAudioPt == PT_AACLC) {
+                    stAttr[0].stAudioAttr.nAOT = 2; // AAC-LC
+                }
                 break;
             case 1:
                 stAttr[1].nChannel = VencChn;
                 stAttr[1].stVideoAttr.bEnable = AX_TRUE;
                 stAttr[1].stVideoAttr.ePt = PT_H264;
                 stAttr[1].stAudioAttr.bEnable = AX_TRUE;
-                stAttr[1].stAudioAttr.ePt = PT_G711A;
-                stAttr[1].stAudioAttr.nSampleRate = 8000;
-                stAttr[1].stAudioAttr.nChnCnt = 2; 
+                stAttr[1].stAudioAttr.ePt = eAudioPt;
+                stAttr[1].stAudioAttr.nSampleRate = nAudioSampleRate;
+                stAttr[1].stAudioAttr.nChnCnt = nAudioChnCnt;
+                if (eAudioPt == PT_AAC || eAudioPt == PT_AACLC) {
+                    stAttr[1].stAudioAttr.nAOT = 2; // AAC-LC
+                }
                 break;
             case 2:
                 stAttr[2].nChannel = VencChn;
@@ -1416,7 +1488,16 @@ AX_S32 SampleRtspInit(AX_S32 nChnNum)
             }
         }
 
-        s32Ret = AX_Rtsp_Init(&gExternParam.pRtspHandle, &stAttr[0], nChnNum, 0);
+        if (W_SS_Media_GetUserPasswd(acRtspUser, sizeof(acRtspUser), acRtspPasswd, sizeof(acRtspPasswd)) == W_TRUE &&
+            acRtspUser[0] != '\0' && acRtspPasswd[0] != '\0') {
+            pRtspUser = acRtspUser;
+            pRtspPasswd = acRtspPasswd;
+            W_LOGI("RTSP authentication enabled, username=%s\n", acRtspUser);
+        } else {
+            W_LOGW("RTSP authentication disabled, failed to load username/password from config.\n");
+        }
+
+        s32Ret = AX_Rtsp_Init(&gExternParam.pRtspHandle, &stAttr[0], nChnNum, 0, pRtspUser, pRtspPasswd);
         if (s32Ret != 0 || gExternParam.pRtspHandle == NULL) {
             W_LOGE("AX_Rtsp_Init failed, ret:0x%x", s32Ret);
             gExternParam.pRtspHandle = NULL;
@@ -1612,11 +1693,6 @@ static AX_S32 W_SS_BaseModuleInit(W_ST_VidEncCfg *pStMainCfg, W_ST_VidEncCfg *pS
             COMMON_NT_UpdateSource(gCams[i].tDevBindPipe.nPipeId[j]);
         }
     }
-
-    s32Ret = SampleRtspInit(2);
-    if (s32Ret) {
-        W_LOGE("SampleRtspInit fail, ret:0x%x", s32Ret);
-    }
     return AX_SUCCESS;
 }
 
@@ -1714,7 +1790,6 @@ W_BOOL W_SS_Video_FrameConsume(size_t cid, W_S32 s32VideoChn, std::function<void
     FramePacketPtr sptrFrame = pstVideoState->pcQueue->consume(cid, callback);
     if (nullptr ==  sptrFrame)
     {
-        W_LOGE("Stream_Task%d consume fail\n", s32VideoChn);
         return W_FALSE;
     }
 
@@ -1791,6 +1866,7 @@ W_BOOL W_SS_Video_Start(W_ST_VidEncCfg *pStMainCfg, W_ST_VidEncCfg *pStSubCfg, W
     gExternParam.bEnable=AX_TRUE;
     W_BOOL bRet = W_FALSE;
     g_bSnapshotPipelineReady = AX_FALSE;
+    g_bFirstSnapshotDone = AX_FALSE;
     memcpy(&g_stVideoCfg[0], pStMainCfg, sizeof(W_ST_VidEncCfg));
     memcpy(&g_stVideoCfg[1], pStSubCfg, sizeof(W_ST_VidEncCfg));
 

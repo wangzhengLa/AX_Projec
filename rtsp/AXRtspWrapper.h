@@ -45,7 +45,8 @@ extern "C" {
 #endif
 typedef AX_VOID *AX_RTSP_HANDLE;
 
-AX_S32 AX_Rtsp_Init(AX_RTSP_HANDLE *pHandle, const AX_RTSP_ATTR_T *stAttr, AX_S32 nNum, AX_U16 uBasePort);
+AX_S32 AX_Rtsp_Init(AX_RTSP_HANDLE *pHandle, const AX_RTSP_ATTR_T *stAttr, AX_S32 nNum,
+                    AX_U16 uBasePort, const AX_CHAR* pUserName, const AX_CHAR* pPassword);
 AX_S32 AX_Rtsp_Start(AX_RTSP_HANDLE pHandle);
 AX_S32 AX_Rtsp_Stop(AX_RTSP_HANDLE pHandle);
 AX_S32 AX_Rtsp_Deinit(AX_RTSP_HANDLE pHandle);
