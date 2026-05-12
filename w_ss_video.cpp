@@ -1258,6 +1258,7 @@ static AX_U32 __sample_case_config(SAMPLE_VIN_PARAM_T *pVinParam, COMMON_SYS_ARG
     (VIN        0       0) -> (IVPS     0       0) only GrpId active for IVPS
     (IVPS       0       0) -> (VENC     0       0) only ChnId active for VENC
     (IVPS       0       1) -> (VENC     0       1) only ChnId active for VENC
+    (IVPS       0       2) -> (VENC     0       2) only ChnId active for VENC
     */
     AX_S32 s32ret;
     AX_MOD_INFO_T srcMod, dstMod;

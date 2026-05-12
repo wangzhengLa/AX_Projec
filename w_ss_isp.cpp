@@ -141,75 +141,6 @@ static AX_U8 _W_ClampU8FromFloat(float fVal, AX_U8 u8Max)
     return (AX_U8)fVal;
 }
 
-static AX_U16 _W_AxBrightnessFromUi(W_S32 s32Brightness)
-{
-    s32Brightness = _W_ClampS32(s32Brightness, 0, 100);
-    return (AX_U16)((s32Brightness * 256 + 25) / 50);
-}
-
-static W_U32 _W_UiBrightnessFromAx(AX_U16 u16Brightness)
-{
-    W_U32 u32Brightness = (u16Brightness * 50 + 128) / 256;
-    return u32Brightness > 100 ? 100 : u32Brightness;
-}
-
-static AX_S16 _W_AxContrastFromUi(W_S32 s32Contrast)
-{
-    s32Contrast = _W_ClampS32(s32Contrast, 0, 100);
-    return (AX_S16)((s32Contrast * 256 + 25) / 50);
-}
-
-static W_U32 _W_UiContrastFromAx(AX_S16 s16Contrast)
-{
-    W_S32 s32Contrast = ((W_S32)s16Contrast * 50 + 128) / 256;
-    if (s32Contrast < 0) {
-        s32Contrast = 0;
-    }
-    W_U32 u32Contrast = (W_U32)s32Contrast;
-    return u32Contrast > 100 ? 100 : u32Contrast;
-}
-
-static AX_U16 _W_AxSaturationFromLegacy(W_S32 s32Saturation)
-{
-    s32Saturation = _W_ClampS32(s32Saturation, 0, 127);
-    return (AX_U16)(s32Saturation * 128);
-}
-
-static W_U32 _W_UiSaturationFromAx(AX_U16 u16Saturation)
-{
-    W_U32 u32Legacy = u16Saturation / 128;
-    W_U32 u32Ui = (u32Legacy * 100) / 127;
-    return u32Ui > 100 ? 100 : u32Ui;
-}
-
-static W_S32 _W_LegacySaturationFromAx(AX_U16 u16Saturation)
-{
-    W_S32 s32Legacy = u16Saturation / 128;
-    return _W_ClampS32(s32Legacy, 0, 127);
-}
-
-static AX_U16 _W_AxSharpnessFromLegacy(W_S32 s32Sharpness)
-{
-    s32Sharpness = _W_ClampS32(s32Sharpness, 0, 1023);
-    return (AX_U16)s32Sharpness;
-}
-
-static W_S32 _W_LegacySharpnessFromAx(AX_U8 u8Sharpness)
-{
-    return _W_ClampS32((W_S32)u8Sharpness * 4, 0, 1023);
-}
-
-static AX_U16 _W_AxWbFromUi(W_S32 s32Gain)
-{
-    s32Gain = _W_ClampS32(s32Gain, 0, 255);
-    return (AX_U16)(s32Gain * 4);
-}
-
-static W_S32 _W_UiWbFromAx(AX_U16 u16Gain)
-{
-    return (W_S32)((u16Gain + 2) / 4);
-}
-
 static W_BOOL _W_AxAwbNightToDayScore(double *pdScore)
 {
     AX_ISP_IQ_AWB_STATUS_T stAwbStatus;
@@ -232,7 +163,6 @@ static W_BOOL _W_AxAwbNightToDayScore(double *pdScore)
 
     return W_TRUE;
 }
-
 
 static W_S32 _W_TimeHMSToSec(const char *strHMS)
 {
