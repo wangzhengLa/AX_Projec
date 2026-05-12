@@ -40,23 +40,23 @@
 
 #endif
 
-#define W_SENSOR_GAIN_THRESHOLD_D2N_HI      (130000)
-#define W_SENSOR_GAIN_THRESHOLD_D2N_MI      (93750)
-#define W_SENSOR_GAIN_THRESHOLD_D2N_LO      (10018)
-#define W_SENSOR_GAIN_THRESHOLD_N2D_HI      (14738)
-#define W_SENSOR_GAIN_THRESHOLD_N2D_MI      (10648)
-#define W_SENSOR_GAIN_THRESHOLD_N2D_LO      (2897)
+#define W_SENSOR_GAIN_THRESHOLD_D2N_HI      (2048)
+#define W_SENSOR_GAIN_THRESHOLD_D2N_MI      (4096)
+#define W_SENSOR_GAIN_THRESHOLD_D2N_LO      (8192)
+#define W_SENSOR_GAIN_THRESHOLD_N2D_HI      (2048)
+#define W_SENSOR_GAIN_THRESHOLD_N2D_MI      (1024)
+#define W_SENSOR_GAIN_THRESHOLD_N2D_LO      (1024)
 
-#define W_LIGHT_VALUE_THRESHOLD_D2N_HI_AX   (0)
-#define W_LIGHT_VALUE_THRESHOLD_D2N_MI_AX   (0)
-#define W_LIGHT_VALUE_THRESHOLD_D2N_LO_AX   (21 << 10)
-#define W_LIGHT_VALUE_THRESHOLD_N2D_HI_AX   (16 << 10)
-#define W_LIGHT_VALUE_THRESHOLD_N2D_MI_AX   (20 << 10)
-#define W_LIGHT_VALUE_THRESHOLD_N2D_LO_AX   (42 << 10)
+#define W_LIGHT_VALUE_THRESHOLD_D2N_HI_AX   (12 << 10)
+#define W_LIGHT_VALUE_THRESHOLD_D2N_MI_AX   (8 << 10)
+#define W_LIGHT_VALUE_THRESHOLD_D2N_LO_AX   (6 << 10)
+#define W_LIGHT_VALUE_THRESHOLD_N2D_HI_AX   (25 << 10)
+#define W_LIGHT_VALUE_THRESHOLD_N2D_MI_AX   (30 << 10)
+#define W_LIGHT_VALUE_THRESHOLD_N2D_LO_AX   (36 << 10)
 
-#define W_AWB_SCORE_THRESHOLD_N2D_HI_AX     (-0.10)
-#define W_AWB_SCORE_THRESHOLD_N2D_MI_AX     (-0.10)
-#define W_AWB_SCORE_THRESHOLD_N2D_LO_AX     (-0.10)
+#define W_AWB_SCORE_THRESHOLD_N2D_HI_AX     (-0.60)
+#define W_AWB_SCORE_THRESHOLD_N2D_MI_AX     (-0.70)
+#define W_AWB_SCORE_THRESHOLD_N2D_LO_AX     (-0.80)
 
 #define DST_IQ_BIN                          "/opt/sc4336p.bin"
 #define DST_IQ_BIN_WDR                      "/config/iqfile/sc4336p_wdr.bin"
@@ -583,7 +583,7 @@ static W_VOID* W_ISP_SoftDayNightSwitchTaskRoutine(W_VOID *pvArg)
     W_LOGI("exit.\n");
     pthread_exit(NULL);
 }
-//获取当前图像亮度的“增益等级”（Gain Index）
+
 
 //动态调整摄像头的锐度 根据当前环境的增益档位（Gain Index），按比例缩放整条锐度曲线。
 

@@ -152,7 +152,7 @@ static AX_S32 W_SS_OSD_InitPalette()
     return AX_SUCCESS;
 }
 
-
+//限制 OSD 区域的位置，防止 OSD 图片超出编码画面边界
 static void W_SS_OSD_ClipPosition(W_ST_IPCSSOSDRGN *pstOsdRgn, W_S32 s32VencWidth, W_S32 s32VencHeight,
                                   W_S32 s32BmpWidth, W_S32 s32BmpHeight)
 {
@@ -316,13 +316,6 @@ static void W_SS_OSD_UpdateContent(W_SS_OSD_ST *pstOsdCfg, char *s)
         s32Ret = AX_IVPS_RGN_Update(pstOsdCfg->hRgn[i], &stDisp);
         if (s32Ret == 0)
         {
-            // if (bFirstUpdate)
-            // {
-            //     W_LOGI("OSD update success, rgn:%d, bmp:%ux%u, dst:(%u,%u), type:%s\n",
-            //            i, ptOsd->u32BmpWidth, ptOsd->u32BmpHeight,
-            //            ptOsd->u32DstXoffset, ptOsd->u32DstYoffset,
-            //            (char *)pstOsdCfg->stOsdConfig.osdRgn[i].cntType);
-            // }
             pstOsdCfg->bUpdated[i] = W_TRUE;
             if (pstOsdCfg == &g_stSSOsdCfg[W_OSD_PORT_SCL1]) {
                 g_bJpegOsdReady = W_TRUE;
@@ -606,8 +599,8 @@ AX_S32 W_SS_OSD_Start(W_ST_OSDCfg *pStOsdCfg)
                     W_LOGE("gen init time bitmap failed.\n");
                     continue;
                 }
-                W_SS_OSD_AlignRightInRegion(&pstOsdCfg->stOsdConfig.osdRgn[i],
-                                            pstOsdCfg->stPreData[i].u32Width);
+                // W_SS_OSD_AlignRightInRegion(&pstOsdCfg->stOsdConfig.osdRgn[i],
+                //                             pstOsdCfg->stPreData[i].u32Width);
                 W_SS_OSD_ClipPosition(&pstOsdCfg->stOsdConfig.osdRgn[i],
                                       s32VencWidth, s32VencHeight,
                                       pstOsdCfg->stPreData[i].u32Width,
@@ -624,8 +617,8 @@ AX_S32 W_SS_OSD_Start(W_ST_OSDCfg *pStOsdCfg)
                     W_LOGE("gen text bitmap failed.\n");
                     continue;
                 }
-                W_SS_OSD_AlignRightInRegion(&pstOsdCfg->stOsdConfig.osdRgn[i],
-                                            pstOsdCfg->stPreData[i].u32Width);
+                // W_SS_OSD_AlignRightInRegion(&pstOsdCfg->stOsdConfig.osdRgn[i],
+                //                             pstOsdCfg->stPreData[i].u32Width);
                 W_SS_OSD_ClipPosition(&pstOsdCfg->stOsdConfig.osdRgn[i],
                                       s32VencWidth, s32VencHeight,
                                       pstOsdCfg->stPreData[i].u32Width,

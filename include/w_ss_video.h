@@ -64,6 +64,7 @@ W_BOOL W_SS_Video_PublishFrame(W_S32 s32VideoChn,
                                AX_U32 u32Len,
                                AX_U64 u64Pts,
                                AX_BOOL bIFrame);
+W_VOID W_SS_Video_FeedHeartbeat(W_S32 s32VideoChn);
 W_BOOL W_SS_Video_RequestIDR(W_S32 s32ChnId);
 W_BOOL W_SS_Video_IsAlive();
 W_BOOL W_SS_Video_Start(W_ST_VidEncCfg *pStMainCfg, W_ST_VidEncCfg *pStSubCfg, W_ST_AlarmCfg* pStAlarmCfg, W_ST_ISPCfg *pStIspCfg);

@@ -465,7 +465,6 @@ int main(int argc, char **argv)
     // W_SS_Video_Snapshot((W_S8*)"/tmp/test.jpg");
     // usleep(1000 * 1000);
     // W_SS_Video_Snapshot((W_S8*)"/tmp/test1.jpg");
-    W_SS_Video_SetOrien(W_FALSE, W_FALSE);
     /* 启动进程间通讯服务 */
     ret = W_IPCSSMsgServerSetup(&g_stFRHandler);
     if(W_SUCC != ret)

@@ -537,6 +537,7 @@ static AX_VOID *SAMPLE_VencGetStreamProc(AX_VOID *arg)
             // printf("CHN[%d] Get stream success, addr=%p, len=%u, codeType=%d. seqNum %lld pts %lld pRtspHandle=%p\n", VeChn,
             //       stStream.stPack.pu8Addr, stStream.stPack.u32Len, stStream.stPack.enCodingType,
             //       stStream.stPack.u64SeqNum, stStream.stPack.u64PTS, gExternParam.pRtspHandle);
+            W_SS_Video_FeedHeartbeat(VeChn);
             /* Send to RTSP */
             if (gExternParam.pRtspHandle) {
                 AX_BOOL bIFrame = (AX_VENC_INTRA_FRAME == stStream.stPack.enCodingType) ? AX_TRUE : AX_FALSE;

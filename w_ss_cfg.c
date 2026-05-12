@@ -209,7 +209,6 @@ W_S32 W_CfgParseVideo(const W_S8 *ps8CfgName, W_ST_VidEncCfg **ppstVidCfgs, W_S3
         /* 帧率 */
         snprintf(key, sizeof(key)-1, "video.%d:fps", i);
         pstVidCfgs[i].s32FPS = iniparser_getint(tmp, key, stVidCfgDefault[i].s32FPS);
-        W_LOGE("cfg__s32FPS:%d\n",pstVidCfgs[i].s32FPS);
         /* I帧间隔 */
         snprintf(key, sizeof(key)-1, "video.%d:gop", i);
         pstVidCfgs[i].s32Gop = iniparser_getint(tmp, key, stVidCfgDefault[i].s32Gop);
@@ -643,6 +642,7 @@ EXIT:
 #define W_CFG_DEFAULT_ISP_SCENE                 (0)
 #define W_CFG_DEFAULT_ISP_EV_COMP               (30)
 
+//把一个用逗号分隔的整数配置字符串，解析成整数数组，并检查数量和值范围是否合法
 static W_S32 W_CfgParseImageIntStr(const char *inputStr, W_S32 *pOutputArray, W_S32 outputNum, W_S32 outputMin, W_S32 outputMax)
 {
     if(!inputStr || !pOutputArray || outputNum<=0)
@@ -725,11 +725,9 @@ W_S32 W_CfgParseISP(const W_S8 *ps8CfgName, W_ST_ISPCfg *pstISPCfg)
 
     /* 曝光补偿 */
     pstISPCfg->s32EvComp = iniparser_getint(tmp, W_CFG_SECTION_ISP":evcomp", W_CFG_DEFAULT_ISP_EV_COMP);
-    W_LOGE("cfg___pstISPCfg->s32EvComp: %d \n", pstISPCfg->s32EvComp);
     /* 翻转 */
     pstISPCfg->bFlip = iniparser_getint(tmp, W_CFG_SECTION_ISP":flip", W_CFG_DEFAULT_ISP_FILP);
     pstISPCfg->bMirror = iniparser_getint(tmp, W_CFG_SECTION_ISP":mirror", W_CFG_DEFAULT_ISP_MIRROR);
-     W_LOGE("pstISPCfg->bMirror : %d \n", pstISPCfg->bMirror );
     /* 畸变矫正 */
     pstISPCfg->bLDC = iniparser_getint(tmp, W_CFG_SECTION_ISP":ldc", W_CFG_DEFAULT_ISP_LDC);
 
@@ -741,7 +739,7 @@ W_S32 W_CfgParseISP(const W_S8 *ps8CfgName, W_ST_ISPCfg *pstISPCfg)
     value = iniparser_getstring(tmp, W_CFG_SECTION_ISP":brightness_all", NULL);
     if(value)
     {
-        if(W_CfgParseImageIntStr(value, pstISPCfg->s32Brightness, 0, 0, 100))
+        if(W_CfgParseImageIntStr(value, pstISPCfg->s32Brightness, 16, 0, 100))
         {
             pstISPCfg->s32Brightness[0] = -1;
         }
@@ -754,7 +752,7 @@ W_S32 W_CfgParseISP(const W_S8 *ps8CfgName, W_ST_ISPCfg *pstISPCfg)
     value = iniparser_getstring(tmp, W_CFG_SECTION_ISP":contrast_all", NULL);
     if(value)
     {
-        if(W_CfgParseImageIntStr(value, pstISPCfg->s32Contrast, 0, 0, 100))
+        if(W_CfgParseImageIntStr(value, pstISPCfg->s32Contrast, 16, 0, 100))
         {
             pstISPCfg->s32Contrast[0] = -1;
         }
@@ -767,7 +765,7 @@ W_S32 W_CfgParseISP(const W_S8 *ps8CfgName, W_ST_ISPCfg *pstISPCfg)
     value = iniparser_getstring(tmp, W_CFG_SECTION_ISP":saturation_all", NULL);
     if(value)
     {
-        if(W_CfgParseImageIntStr(value, pstISPCfg->s32Saturation, 0, 0, 127))
+        if(W_CfgParseImageIntStr(value, pstISPCfg->s32Saturation, 16, 0, 127))
         {
             pstISPCfg->s32Saturation[0] = -1;
         }
@@ -780,7 +778,7 @@ W_S32 W_CfgParseISP(const W_S8 *ps8CfgName, W_ST_ISPCfg *pstISPCfg)
     value = iniparser_getstring(tmp, W_CFG_SECTION_ISP":sharpness_all", NULL);
     if(value)
     {
-        if(W_CfgParseImageIntStr(value, pstISPCfg->s32Sharpness, 0, 0, 1023))
+        if(W_CfgParseImageIntStr(value, pstISPCfg->s32Sharpness, 16, 0, 1023))
         {
             pstISPCfg->s32Sharpness[0] = -1;
         }

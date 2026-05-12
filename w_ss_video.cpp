@@ -59,7 +59,7 @@
 #define W_MAX_JPEG_FILE_SIZE        (2*1024*1024)
 
 
-#define ENABLE_SS_MD        (1)
+#define ENABLE_SS_MD        (0)
 
 #define W_VENC_CVBR_SHORT_TERM_MAX_BITRATE_NUM          (1)
 #define W_VENC_CVBR_SHORT_TERM_STATS_TIME               (60)    //秒, [1,120]
@@ -1750,6 +1750,15 @@ static AX_S32 W_SS_BaseModuleDeInit()
 
 
 
+W_VOID W_SS_Video_FeedHeartbeat(W_S32 s32VideoChn)
+{
+    if (s32VideoChn < 0 || s32VideoChn >= W_MAX_VENC_NUM) {
+        return;
+    }
+
+    g_stVideoState[s32VideoChn].videoBeatCntNow++;
+}
+
 extern "C" W_BOOL W_SS_Video_PublishFrame(W_S32 s32VideoChn,
                                const AX_U8 *pBuf,
                                AX_U32 u32Len,
@@ -1996,11 +2005,30 @@ W_BOOL W_SS_Video_Stop()
 
 W_BOOL W_SS_Video_IsAlive()
 {
-
+    if ((g_stVideoState[0].videoBeatCntPre == g_stVideoState[0].videoBeatCntNow)
+        || (g_stVideoState[1].videoBeatCntPre == g_stVideoState[1].videoBeatCntNow)
+#if ENABLE_SS_MD
+        || (g_stMdState.mdProducerBeatCntPre == g_stMdState.mdProducerBeatCntNow)
+        || (g_stMdState.mdConsumerBeatCntPre == g_stMdState.mdConsumerBeatCntNow)
+#endif
+    ) {
+        W_LOGE("v0Pre:%d, v0Now:%d, v1Pre:%d, v1Now:%d"
+#if ENABLE_SS_MD
+            ", mdProdPre:%d, mdProdNow:%d, mdConsPre:%d, mdConsNow:%d"
+#endif
+            "\n",
+            g_stVideoState[0].videoBeatCntPre, g_stVideoState[0].videoBeatCntNow,
+            g_stVideoState[1].videoBeatCntPre, g_stVideoState[1].videoBeatCntNow
+#if ENABLE_SS_MD
+            , g_stMdState.mdProducerBeatCntPre, g_stMdState.mdProducerBeatCntNow,
+            g_stMdState.mdConsumerBeatCntPre, g_stMdState.mdConsumerBeatCntNow
+#endif
+        );
+        return W_FALSE;
+    }
 
     g_stVideoState[0].videoBeatCntPre = g_stVideoState[0].videoBeatCntNow;
     g_stVideoState[1].videoBeatCntPre = g_stVideoState[1].videoBeatCntNow;
-
 #if ENABLE_SS_MD
     g_stMdState.mdProducerBeatCntPre = g_stMdState.mdProducerBeatCntNow;
     g_stMdState.mdConsumerBeatCntPre = g_stMdState.mdConsumerBeatCntNow;

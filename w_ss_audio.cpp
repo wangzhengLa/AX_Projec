@@ -488,9 +488,13 @@ W_S32 W_SS_Audio_Stop(void)
 
 W_BOOL W_SS_Audio_IsAlive()
 {
-    // if(g_stAudioState.audioBeatCntNow==g_stAudioState.audioBeatCntPre)
-    //     return W_FALSE;
-    // g_stAudioState.audioBeatCntPre = g_stAudioState.audioBeatCntNow;
+    if (g_stAudioState.audioBeatCntNow == g_stAudioState.audioBeatCntPre) {
+        W_LOGE("audioPre:%d, audioNow:%d\n",
+            g_stAudioState.audioBeatCntPre, g_stAudioState.audioBeatCntNow);
+        return W_FALSE;
+    }
+
+    g_stAudioState.audioBeatCntPre = g_stAudioState.audioBeatCntNow;
 
     return W_TRUE;
 }
