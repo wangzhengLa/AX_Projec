@@ -398,7 +398,7 @@ int main(int argc, char **argv)
     W_S32 s32IdleCntAudio=0;
 #endif
 
-    W_LOG_RegLocalLog("/data/log/w_ipc_stream_server.log", 500 * 1024);
+    W_LOG_RegLocalLog("/tmp/w_ipc_stream_server.log", 500 * 1024);
     W_LOG_Level(LOG_INFO);
     //W_CfgParseOneApp 从配置文件中读取当前进程（w_ipc_stream_server）的特定运行参数。
     ret = W_CfgParseOneApp((W_S8 *)W_APPLDR_CFG, (W_S8 *)"w_ipc_stream_server", &stAppProc);

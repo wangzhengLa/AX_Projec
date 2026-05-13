@@ -339,7 +339,7 @@ static AX_S32 __common_cam_close(AX_CAMERA_T *pCam)
         COMM_CAM_PRT("COMMON_VIN_DestroyDev failed, ret=0x%x.\n", axRet);
     }
 
-    COMM_CAM_PRT("%s: nDevId %d: exit.\n", __func__, nDevId);
+    W_LOGI("%s: nDevId %d: exit.\n", __func__, nDevId);
 
     return AX_SUCCESS;
 }
@@ -382,7 +382,7 @@ AX_S32 COMMON_CAM_Close(AX_CAMERA_T *pCamList, AX_U8 Num)
             continue;
         }
         if (AX_SUCCESS == __common_cam_close(&pCamList[i])) {
-            COMM_CAM_PRT("camera %d is close\n", i);
+            W_LOGI("camera %d is close\n", i);
             pCamList[i].bOpen = AX_FALSE;
         } else {
             return -1;

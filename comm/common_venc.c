@@ -24,7 +24,7 @@
 #include "common_venc_log.h"
 #include "common_vo_pattern.h"
 #include "ax_venc_api_intr.h"
-
+#include "w_log.h"
 static AX_U32 gTileSizeTable[] = {0, 32, 64, 96, 128, 160, 192, 224, 256, 288, 320};
 static AX_U64 sleep_test_time = 0;
 
@@ -389,7 +389,7 @@ AX_S32 COMMON_VENC_Prepare(VENC_CHN VeChn, AX_PAYLOAD_TYPE_E enType, SAMPLE_VENC
         stVencChnAttr.stVencAttr.stCropCfg.stRect.u32Width = pstArg->cropW;
         stVencChnAttr.stVencAttr.stCropCfg.stRect.u32Height = pstArg->cropH;
     }
-    SAMPLE_LOG_INFO("Common prepare: attr type:%d, rc mode:%d\n",stVencChnAttr.stVencAttr.enType, rcMode);
+    W_LOGI("Common prepare: attr type:%d, rc mode:%d\n",stVencChnAttr.stVencAttr.enType, rcMode);
     switch (stVencChnAttr.stVencAttr.enType) {
 
     case PT_H265: {
@@ -446,7 +446,7 @@ AX_S32 COMMON_VENC_Prepare(VENC_CHN VeChn, AX_PAYLOAD_TYPE_E enType, SAMPLE_VENC
             stH265Cbr.stQpmapInfoV1.stQpMap2.bUseMap = 0;
             stH265Cbr.stQpmapInfoV1.stUseLocalMap.bUseMap = 0;
 
-            SAMPLE_LOG_INFO("H265 CBR: IQp:%d-%d FrmIQp:%d-%d bUseMap:%d-%d-%d\n",
+            W_LOGI("H265 CBR: IQp:%d-%d FrmIQp:%d-%d bUseMap:%d-%d-%d\n",
             stH265Cbr.u32MinQp, stH265Cbr.u32MaxQp, stH265Cbr.s32MinFrameQp, stH265Cbr.s32MaxFrameQp,
             stH265Cbr.stQpmapInfoV1.stQpMap1.bUseMap, stH265Cbr.stQpmapInfoV1.stQpMap2.bUseMap, stH265Cbr.stQpmapInfoV1.stUseLocalMap.bUseMap);
             memcpy(&stVencChnAttr.stRcAttr.stH265Cbr, &stH265Cbr, sizeof(AX_VENC_H265_CBR_T));
@@ -496,7 +496,7 @@ AX_S32 COMMON_VENC_Prepare(VENC_CHN VeChn, AX_PAYLOAD_TYPE_E enType, SAMPLE_VENC
             stH265Vbr.stQpmapInfoV1.stQpMap2.bUseMap = 0;
             stH265Vbr.stQpmapInfoV1.stUseLocalMap.bUseMap = 0;
 
-            SAMPLE_LOG_INFO("H265 VBR: IQp:%d-%d FrmIQp:%d-%d\n", stH265Vbr.u32MinQp, stH265Vbr.u32MaxQp, stH265Vbr.s32MinFrameQp, stH265Vbr.s32MaxFrameQp);
+            W_LOGI("H265 VBR: IQp:%d-%d FrmIQp:%d-%d\n", stH265Vbr.u32MinQp, stH265Vbr.u32MaxQp, stH265Vbr.s32MinFrameQp, stH265Vbr.s32MaxFrameQp);
             memcpy(&stVencChnAttr.stRcAttr.stH265Vbr, &stH265Vbr, sizeof(AX_VENC_H265_VBR_T));
 
         } else if (rcMode == SAMPLE_RC_AVBR) {
@@ -549,7 +549,7 @@ AX_S32 COMMON_VENC_Prepare(VENC_CHN VeChn, AX_PAYLOAD_TYPE_E enType, SAMPLE_VENC
             stH265AVbr.stQpmapInfoV1.stQpMap2.bUseMap = 0;
             stH265AVbr.stQpmapInfoV1.stUseLocalMap.bUseMap = 0;
 
-            SAMPLE_LOG_INFO("H265 AVBR: IQp:%d-%d FrmIQp:%d-%d\n", stH265AVbr.u32MinQp, stH265AVbr.u32MaxQp, stH265AVbr.s32MinFrameQp, stH265AVbr.s32MaxFrameQp);
+            W_LOGI("H265 AVBR: IQp:%d-%d FrmIQp:%d-%d\n", stH265AVbr.u32MinQp, stH265AVbr.u32MaxQp, stH265AVbr.s32MinFrameQp, stH265AVbr.s32MaxFrameQp);
             memcpy(&stVencChnAttr.stRcAttr.stH265AVbr, &stH265AVbr, sizeof(AX_VENC_H265_AVBR_T));
 
         } else if (rcMode == SAMPLE_RC_CVBR) {
@@ -612,7 +612,7 @@ AX_S32 COMMON_VENC_Prepare(VENC_CHN VeChn, AX_PAYLOAD_TYPE_E enType, SAMPLE_VENC
             stH265CVbr.stQpmapInfoV1.stQpMap2.bUseMap = 0;
             stH265CVbr.stQpmapInfoV1.stUseLocalMap.bUseMap = 0;
 
-            SAMPLE_LOG_INFO("H265 CVBR: IQp:%d-%d FrmIQp:%d-%d\n", stH265CVbr.u32MinQp, stH265CVbr.u32MaxQp, stH265CVbr.s32MinFrameQp, stH265CVbr.s32MaxFrameQp);
+            W_LOGI("H265 CVBR: IQp:%d-%d FrmIQp:%d-%d\n", stH265CVbr.u32MinQp, stH265CVbr.u32MaxQp, stH265CVbr.s32MinFrameQp, stH265CVbr.s32MaxFrameQp);
             memcpy(&stVencChnAttr.stRcAttr.stH265CVbr, &stH265CVbr, sizeof(AX_VENC_H265_CVBR_T));
 
         } else if (rcMode == SAMPLE_RC_FIXQP) {
@@ -624,7 +624,7 @@ AX_S32 COMMON_VENC_Prepare(VENC_CHN VeChn, AX_PAYLOAD_TYPE_E enType, SAMPLE_VENC
             stH265FixQp.u32IQp = u32IQp;
             stH265FixQp.u32PQp = u32PQp;
             stH265FixQp.u32BQp = 32;
-            SAMPLE_LOG_INFO("H265 FIXQP: IQp:%d PQp:%d\n", stH265FixQp.u32IQp, stH265FixQp.u32PQp);
+            W_LOGI("H265 FIXQP: IQp:%d PQp:%d\n", stH265FixQp.u32IQp, stH265FixQp.u32PQp);
             memcpy(&stVencChnAttr.stRcAttr.stH265FixQp, &stH265FixQp, sizeof(AX_VENC_H265_FIXQP_T));
 
         } else if (rcMode == SAMPLE_RC_QPMAP) {
@@ -645,7 +645,7 @@ AX_S32 COMMON_VENC_Prepare(VENC_CHN VeChn, AX_PAYLOAD_TYPE_E enType, SAMPLE_VENC
 
             stH265QpMap.u32Gop = gopLen;
             stH265QpMap.u32TargetBitRate = bitRate;
-            SAMPLE_LOG_INFO("H265 QPMAP: \n");
+            W_LOGI("H265 QPMAP: \n");
             memcpy(&stVencChnAttr.stRcAttr.stH265QpMap, &stH265QpMap, sizeof(AX_VENC_H265_QPMAP_T));
         }
         break;
@@ -803,7 +803,7 @@ AX_S32 COMMON_VENC_Prepare(VENC_CHN VeChn, AX_PAYLOAD_TYPE_E enType, SAMPLE_VENC
             stH264AVbr.stQpmapInfoV1.stQpMap2.bUseMap = 0;
             stH264AVbr.stQpmapInfoV1.stUseLocalMap.bUseMap = 0;
 
-            SAMPLE_LOG_INFO("H264 AVBR: CbQpOffset:%d/%d CrQpOffset:%d/%d\n", stH264AVbr.s32CbQpOffset, pstArg->cbQpOffset, stH264AVbr.s32CrQpOffset, pstArg->crQpOffset);
+            W_LOGI("H264 AVBR: CbQpOffset:%d/%d CrQpOffset:%d/%d\n", stH264AVbr.s32CbQpOffset, pstArg->cbQpOffset, stH264AVbr.s32CrQpOffset, pstArg->crQpOffset);
             memcpy(&stVencChnAttr.stRcAttr.stH264AVbr, &stH264AVbr, sizeof(AX_VENC_H264_AVBR_T));
 
         } else if (rcMode == SAMPLE_RC_CVBR) {

@@ -19,7 +19,7 @@
 #include "AXRtspServer.h"
 #include "AXFramedSource.h"
 #include "GroupsockHelper.hh"
-
+#include "w_log.h"
 using namespace std;
 
 #define BASE_PORT     (18888)
@@ -159,7 +159,7 @@ void* RtspServerThreadFunc(void *args)
             url = pRtspServer->rtspURL(sms);
         }
 
-        COMM_RTSP_PRT("Play the stream using url: <<<<< %s >>>>>", url);
+        W_LOGI("Play the stream using url: <<<<< %s >>>>>", url);
         delete[] url;
     }
 

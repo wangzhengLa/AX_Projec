@@ -582,7 +582,7 @@ EXIT:
         pStrm = NULL;
     }
 
-    SAMPLE_LOG_INFO("CHN[%d] Total get %llu encoded frames. getStream Exit!\n", VeChn, totalGetStream);
+    W_LOGI("CHN[%d] Total get %llu encoded frames. getStream Exit!\n", VeChn, totalGetStream);
     return (void *)(intptr_t)s32Ret;
 }
 
@@ -606,7 +606,7 @@ AX_S32 SAMPLE_VencInit(AX_S32 chnNum, AX_S32 u32StartChn, AX_U16 width, AX_U16 h
     SAMPLE_SetDefaultVencParams(&stCmdPara, width, height);
     enRcMode = stCmdPara.rcMode;
 
-    SAMPLE_LOG_INFO("chn %d %d \n", chnNum, u32StartChn);
+    W_LOGI("chn %d %d \n", chnNum, u32StartChn);
 
     s32Ret = AX_VENC_Init(&stModAttr);
     if (AX_SUCCESS != s32Ret)
@@ -640,7 +640,7 @@ AX_S32 SAMPLE_VencInit(AX_S32 chnNum, AX_S32 u32StartChn, AX_U16 width, AX_U16 h
 
     gU32ChnNum = chnNum;
     gU32StartChn = u32StartChn;
-    SAMPLE_LOG_INFO("venc init finished\n");
+    W_LOGI("venc init finished\n");
 
     return s32Ret;
 
@@ -663,7 +663,7 @@ AX_S32 SAMPLE_VencJencInit_ADV(AX_S32 chnNum, AX_S32 u32StartChn, AX_U16 width[I
     SAMPLE_VENC_RC_E enRcMode = 0;
     SAMPLE_VENC_CMD_PARA_T stCmdPara;
 
-    SAMPLE_LOG_INFO("chn %d %d \n", chnNum, u32StartChn);
+    W_LOGI("chn %d %d \n", chnNum, u32StartChn);
 
     s32Ret = AX_VENC_Init(&stModAttr);
     if (AX_SUCCESS != s32Ret)
@@ -718,7 +718,7 @@ AX_S32 SAMPLE_VencJencInit_ADV(AX_S32 chnNum, AX_S32 u32StartChn, AX_U16 width[I
 
     gU32ChnNum = chnNum;
     gU32StartChn = u32StartChn;
-    SAMPLE_LOG_INFO("venc init finished\n");
+    W_LOGI("venc init finished\n");
 
     return s32Ret;
 
@@ -744,7 +744,7 @@ AX_S32 SAMPLE_VencJencInit(AX_S32 chnNum, AX_S32 u32StartChn, AX_U16 width, AX_U
     SAMPLE_SetDefaultVencParams(&stCmdPara, width, height);
     enRcMode = stCmdPara.rcMode;
 
-    SAMPLE_LOG_INFO("chn %d %d \n", chnNum, u32StartChn);
+    W_LOGI("chn %d %d \n", chnNum, u32StartChn);
 
     s32Ret = AX_VENC_Init(&stModAttr);
     if (AX_SUCCESS != s32Ret)
@@ -789,7 +789,7 @@ AX_S32 SAMPLE_VencJencInit(AX_S32 chnNum, AX_S32 u32StartChn, AX_U16 width, AX_U
 
     gU32ChnNum = chnNum;
     gU32StartChn = u32StartChn;
-    SAMPLE_LOG_INFO("venc init finished\n");
+    W_LOGI("venc init finished\n");
 
     return s32Ret;
 

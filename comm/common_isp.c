@@ -130,18 +130,18 @@ AX_SENSOR_REGISTER_FUNC_T *COMMON_ISP_GetSnsObj(SAMPLE_SNS_TYPE_E eSnsType)
 //     if ((NULL != pSnsPath) && (NULL != pObjName)) {
 //         handler = dlopen((void *)pSnsPath, RTLD_LAZY);
 //         if (NULL == handler) {
-//             COMM_ISP_PRT("open %s fail!---%s\n", pSnsPath, dlerror());
+//             W_LOGI("open %s fail!---%s\n", pSnsPath, dlerror());
 //             return NULL;
 //         }
 //         ptSnsHdl = (AX_SENSOR_REGISTER_FUNC_T *)dlsym(handler, pObjName);
 //         err = dlerror();
 //         if (NULL != err) {
 //             ptSnsHdl = NULL;
-//             COMM_ISP_PRT("dlsym %s fail!\n", pObjName);
+//             W_LOGI("dlsym %s fail!\n", pObjName);
 //         }
 //     } else {
 //         ptSnsHdl = NULL;
-//         COMM_ISP_PRT("not find eSnsType = %d\n", eSnsType);
+//         W_LOGI("not find eSnsType = %d\n", eSnsType);
 //     }
 
 //     return ptSnsHdl;
@@ -174,14 +174,14 @@ AX_S32 COMMON_ISP_RegisterSns(AX_U8 nPipeId, AX_U8 nDevId, AX_SNS_CONNECT_TYPE_E
     AX_SNS_COMMBUS_T tSnsBusInfo = {0};
 
     if (AX_NULL == ptSnsHdl) {
-        COMM_ISP_PRT("AX_ISP Sensor Object NULL!\n");
+        W_LOGI("AX_ISP Sensor Object NULL!\n");
         return -1;
     }
 
     /* ISP Register Sensor */
     axRet = AX_ISP_RegisterSensor(nPipeId, ptSnsHdl);
     if (axRet) {
-        COMM_ISP_PRT("AX_ISP Register Sensor Failed, ret=0x%x.\n", axRet);
+        W_LOGI("AX_ISP Register Sensor Failed, ret=0x%x.\n", axRet);
         return axRet;
     }
 
@@ -199,22 +199,22 @@ AX_S32 COMMON_ISP_RegisterSns(AX_U8 nPipeId, AX_U8 nDevId, AX_SNS_CONNECT_TYPE_E
     if (NULL != ptSnsHdl->pfn_sensor_set_bus_info) {
         axRet = ptSnsHdl->pfn_sensor_set_bus_info(nPipeId, tSnsBusInfo);
         if (0 != axRet) {
-            COMM_ISP_PRT("set sensor bus info failed with %#x!\n", axRet);
+            W_LOGI("set sensor bus info failed with %#x!\n", axRet);
             return axRet;
         }
-        COMM_ISP_PRT("set sensor bus idx %d\n", tSnsBusInfo.I2cDev);
+        W_LOGI("set sensor bus idx %d\n", tSnsBusInfo.I2cDev);
     } else {
-        COMM_ISP_PRT("not support set sensor bus info!\n");
+        W_LOGI("not support set sensor bus info!\n");
         return -1;
     }
 
     if (NULL != ptSnsHdl->pfn_sensor_set_slaveaddr) {
         axRet = ptSnsHdl->pfn_sensor_set_slaveaddr(nPipeId, nI2cAddr);
         if (0 != axRet) {
-            COMM_ISP_PRT("set sensor slave addr failed with %#x!\n", axRet);
+            W_LOGI("set sensor slave addr failed with %#x!\n", axRet);
             return axRet;
         }
-        COMM_ISP_PRT("set sensor slave addr %d\n", nI2cAddr);
+        W_LOGI("set sensor slave addr %d\n", nI2cAddr);
     }
 
     return 0;
@@ -226,7 +226,7 @@ AX_S32 COMMON_ISP_UnRegisterSns(AX_U8 nPipeId)
 
     axRet = AX_ISP_UnRegisterSensor(nPipeId);
     if (axRet) {
-        COMM_ISP_PRT("AX_ISP Unregister Sensor Failed, ret=0x%x.\n", axRet);
+        W_LOGI("AX_ISP Unregister Sensor Failed, ret=0x%x.\n", axRet);
         return axRet;
     }
 
@@ -239,7 +239,7 @@ AX_S32 COMMON_ISP_ResetSnsObj(AX_U8 nPipeId, AX_U8 nDevId, AX_SENSOR_REGISTER_FU
     AX_U32 nResetGpio;
 
     if (AX_NULL == ptSnsHdl) {
-        COMM_ISP_PRT("AX_ISP Sensor Object NULL!\n");
+        W_LOGI("AX_ISP Sensor Object NULL!\n");
         return -1;
     }
 
@@ -254,11 +254,11 @@ AX_S32 COMMON_ISP_ResetSnsObj(AX_U8 nPipeId, AX_U8 nDevId, AX_SENSOR_REGISTER_FU
     if (NULL != ptSnsHdl->pfn_sensor_reset) {
         axRet = ptSnsHdl->pfn_sensor_reset(nPipeId, nResetGpio);
         if (0 != axRet) {
-            COMM_ISP_PRT("sensor reset failed with %#x!\n", axRet);
+            W_LOGI("sensor reset failed with %#x!\n", axRet);
             return axRet;
         }
     } else {
-        COMM_ISP_PRT("pfn_sensor_reset null!\n");
+        W_LOGI("pfn_sensor_reset null!\n");
     }
 
     return 0;
@@ -271,7 +271,7 @@ AX_S32 COMMON_ISP_SetSnsAttr(AX_U8 nPipeId, AX_SNS_ATTR_T *ptSnsAttr, AX_SNS_CLK
     /* confige sensor attr */
     axRet = AX_ISP_SetSnsAttr(nPipeId, ptSnsAttr);
     if (0 != axRet) {
-        COMM_ISP_PRT("AX_ISP_SetSnsAttr failed, nRet=0x%x.\n", axRet);
+        W_LOGI("AX_ISP_SetSnsAttr failed, nRet=0x%x.\n", axRet);
         return -1;
     }
 
@@ -285,12 +285,12 @@ AX_S32 COMMON_ISP_RegisterAeAlgLib(AX_U8 nPipeId, AX_SENSOR_REGISTER_FUNC_T *ptS
     AX_ISP_AE_REGFUNCS_T tAeFuncs = {0};
 
     if (AX_NULL == ptSnsHdl) {
-        COMM_ISP_PRT("AX_ISP Sensor Object NULL!\n");
+        W_LOGI("AX_ISP Sensor Object NULL!\n");
         return -1;
     }
 
     /* 3a get sensor config */
-    COMM_ISP_PRT("bUser3a %d\n", bUser3a);
+    W_LOGI("bUser3a %d\n", bUser3a);
     if (!bUser3a) {
         tAeFuncs.pfnAe_Create = AX_ISP_ALG_AeCreate;
         tAeFuncs.pfnAe_Destroy = AX_ISP_ALG_AeDestroy;
@@ -310,14 +310,14 @@ AX_S32 COMMON_ISP_RegisterAeAlgLib(AX_U8 nPipeId, AX_SENSOR_REGISTER_FUNC_T *ptS
     /* Register the sensor driver interface TO the AE library */
     axRet = AX_ISP_ALG_AeRegisterSensor(nPipeId, ptSnsHdl);
     if (axRet) {
-        COMM_ISP_PRT("AX_ISP Register Sensor Failed, ret=0x%x.\n", axRet);
+        W_LOGI("AX_ISP Register Sensor Failed, ret=0x%x.\n", axRet);
         return axRet;
     }
 
     /* Register ae alg */
     axRet = AX_ISP_RegisterAeLibCallback(nPipeId, &tAeFuncs);
     if (axRet) {
-        COMM_ISP_PRT("AX_ISP Register ae callback Failed, ret=0x%x.\n", axRet);
+        W_LOGI("AX_ISP Register ae callback Failed, ret=0x%x.\n", axRet);
         return axRet;
 
     }
@@ -331,13 +331,13 @@ AX_S32 COMMON_ISP_UnRegisterAeAlgLib(AX_U8 nPipeId)
 
     axRet = AX_ISP_ALG_AeUnRegisterSensor(nPipeId);
     if (axRet) {
-        COMM_ISP_PRT("AX_ISP ae un register sensor Failed, ret=0x%x.\n", axRet);
+        W_LOGI("AX_ISP ae un register sensor Failed, ret=0x%x.\n", axRet);
         return axRet;
     }
 
     axRet = AX_ISP_UnRegisterAeLibCallback(nPipeId);
     if (axRet) {
-        COMM_ISP_PRT("AX_ISP Unregister Sensor Failed, ret=0x%x.\n", axRet);
+        W_LOGI("AX_ISP Unregister Sensor Failed, ret=0x%x.\n", axRet);
         return axRet;
     }
 
@@ -352,7 +352,7 @@ AX_S32 COMMON_ISP_RegisterAwbAlgLib(AX_U8 nPipeId, AX_SENSOR_REGISTER_FUNC_T *pt
     AX_ISP_AWB_REGFUNCS_T tAwbFuncs = {0};
 
     if (AX_NULL == ptSnsHdl) {
-        COMM_ISP_PRT("AX_ISP Sensor Object NULL!\n");
+        W_LOGI("AX_ISP Sensor Object NULL!\n");
         return -1;
     }
 
@@ -376,14 +376,14 @@ AX_S32 COMMON_ISP_RegisterAwbAlgLib(AX_U8 nPipeId, AX_SENSOR_REGISTER_FUNC_T *pt
     /* Register the sensor driver interface TO the AWB library */
     axRet = AX_ISP_ALG_AwbRegisterSensor(nPipeId, ptSnsHdl);
     if (axRet) {
-        COMM_ISP_PRT("AX_ISP Register Sensor Failed, ret=0x%x.\n", axRet);
+        W_LOGI("AX_ISP Register Sensor Failed, ret=0x%x.\n", axRet);
         return axRet;
     }
 
     /* Register awb alg */
     axRet = AX_ISP_RegisterAwbLibCallback(nPipeId, &tAwbFuncs);
     if (axRet) {
-        COMM_ISP_PRT("AX_ISP Register awb callback Failed, ret=0x%x.\n", axRet);
+        W_LOGI("AX_ISP Register awb callback Failed, ret=0x%x.\n", axRet);
         return axRet;
     }
 
@@ -396,13 +396,13 @@ AX_S32 COMMON_ISP_UnRegisterAwbAlgLib(AX_U8 nPipeId)
 
     axRet = AX_ISP_ALG_AwbUnRegisterSensor(nPipeId);
     if (axRet) {
-        COMM_ISP_PRT("AX_ISP awb unregister sensor Failed, ret=0x%x.\n", axRet);
+        W_LOGI("AX_ISP awb unregister sensor Failed, ret=0x%x.\n", axRet);
         return axRet;
     }
 
     axRet = AX_ISP_UnRegisterAwbLibCallback(nPipeId);
     if (axRet) {
-        COMM_ISP_PRT("AX_ISP Unregister Sensor Failed, ret=0x%x.\n", axRet);
+        W_LOGI("AX_ISP Unregister Sensor Failed, ret=0x%x.\n", axRet);
         return axRet;
     }
 
@@ -417,7 +417,7 @@ AX_S32 COMMON_ISP_RegisterLscAlgLib(AX_U8 nPipeId, AX_BOOL bUser3a, AX_ISP_LSC_R
     /* Register Lsc alg */
     axRet = AX_ISP_RegisterLscLibCallback(nPipeId, pLscFuncs);
     if (axRet) {
-        COMM_ISP_PRT("AX_ISP Register Lsc callback Failed, ret=0x%x.\n", axRet);
+        W_LOGI("AX_ISP Register Lsc callback Failed, ret=0x%x.\n", axRet);
         return axRet;
     }
 
@@ -430,7 +430,7 @@ AX_S32 COMMON_ISP_UnRegisterLscAlgLib(AX_U8 nPipeId)
 
     axRet = AX_ISP_UnRegisterLscLibCallback(nPipeId);
     if (axRet) {
-        COMM_ISP_PRT("AX_ISP Unregister Sensor Failed, ret=0x%x.\n", axRet);
+        W_LOGI("AX_ISP Unregister Sensor Failed, ret=0x%x.\n", axRet);
         return axRet;
     }
 
@@ -453,7 +453,7 @@ AX_S32 COMMON_ISP_RegisterAutokitLib(AX_U8 nPipeId)
 
     AX_S32 ret = AX_ISP_RegisterAutoKitLib(nPipeId, &tAutoLib, &tAutoLibFunc);
     if (ret != 0) {
-        COMM_ISP_PRT("Failed to register AutoKit library, ret=0x%x\n", ret);
+        W_LOGI("Failed to register AutoKit library, ret=0x%x\n", ret);
         return ret;
     }
 
@@ -474,19 +474,19 @@ AX_S32 COMMON_ISP_Init(AX_U8 nPipeId, AX_SENSOR_REGISTER_FUNC_T *ptSnsHdl, AX_BO
     AX_S32 axRet = 0;
 
     if (AX_NULL == ptSnsHdl) {
-        COMM_ISP_PRT("AX_ISP Sensor Object NULL!\n");
+        W_LOGI("AX_ISP Sensor Object NULL!\n");
         return -1;
     }
 
     axRet = AX_ISP_Create(nPipeId);
     if (0 != axRet) {
-        COMM_ISP_PRT("[%u]:AX_ISP_Create failed, ret=0x%x\n", nPipeId, axRet);
+        W_LOGI("[%u]:AX_ISP_Create failed, ret=0x%x\n", nPipeId, axRet);
         return -1;
     }
 
     axRet = COMMON_ISP_RegisterAutokitLib(nPipeId);
     if (0 != axRet) {
-        COMM_ISP_PRT("[%u]:AX_ISP_RegisterAutoKitLib failed, ret=0x%x\n", nPipeId, axRet);
+        W_LOGI("[%u]:AX_ISP_RegisterAutoKitLib failed, ret=0x%x\n", nPipeId, axRet);
         return -1;
     }
 
@@ -494,14 +494,14 @@ AX_S32 COMMON_ISP_Init(AX_U8 nPipeId, AX_SENSOR_REGISTER_FUNC_T *ptSnsHdl, AX_BO
         /* ae alg register*/
         axRet = COMMON_ISP_RegisterAeAlgLib(nPipeId, ptSnsHdl, bUser3a, tAeFuncs);
         if (0 != axRet) {
-            COMM_ISP_PRT("[%u]:RegisterAeAlgLib failed, ret=0x%x.\n", nPipeId, axRet);
+            W_LOGI("[%u]:RegisterAeAlgLib failed, ret=0x%x.\n", nPipeId, axRet);
             return -1;
         }
 
         /* awb alg register*/
         axRet = COMMON_ISP_RegisterAwbAlgLib(nPipeId, ptSnsHdl, bUser3a, tAwbFuncs);
         if (0 != axRet) {
-            COMM_ISP_PRT("[%u]:RegisterAwbAlgLib failed, ret=0x%x.\n", nPipeId, axRet);
+            W_LOGI("[%u]:RegisterAwbAlgLib failed, ret=0x%x.\n", nPipeId, axRet);
             return -1;
         }
     }
@@ -509,7 +509,7 @@ AX_S32 COMMON_ISP_Init(AX_U8 nPipeId, AX_SENSOR_REGISTER_FUNC_T *ptSnsHdl, AX_BO
     if (strcmp(pIspParamsFile, "null.bin")) {
         axRet = AX_ISP_LoadBinParams(nPipeId, pIspParamsFile);
         if (0 != axRet) {
-            COMM_ISP_PRT("AX_ISP_LoadBinParams ret=0x%x %s. The parameters in sensor.h will be used\n", axRet, pIspParamsFile);
+            W_LOGI("AX_ISP_LoadBinParams ret=0x%x %s. The parameters in sensor.h will be used\n", axRet, pIspParamsFile);
         }
     }
 
@@ -522,7 +522,7 @@ AX_S32 COMMON_ISP_Init(AX_U8 nPipeId, AX_SENSOR_REGISTER_FUNC_T *ptSnsHdl, AX_BO
 
     axRet = AX_ISP_Open(nPipeId);
     if (0 != axRet) {
-        COMM_ISP_PRT("AX_ISP_Open failed, ret=0x%x\n", axRet);
+        W_LOGI("AX_ISP_Open failed, ret=0x%x\n", axRet);
         return -1;
     }
 
@@ -535,7 +535,7 @@ AX_S32 COMMON_ISP_DeInit(AX_U8 nPipeId, AX_BOOL bRegisterSns)
 
     axRet |= AX_ISP_Close(nPipeId);
     if (0 != axRet) {
-        COMM_ISP_PRT("[%u]:AX_ISP_Close failed, ret=0x%x.\n", nPipeId, axRet);
+        W_LOGI("[%u]:AX_ISP_Close failed, ret=0x%x.\n", nPipeId, axRet);
     }
 
     COMMON_ISP_UnRegisterAutokitLib(nPipeId);
@@ -552,7 +552,7 @@ AX_S32 COMMON_ISP_DeInit(AX_U8 nPipeId, AX_BOOL bRegisterSns)
 
     axRet |= AX_ISP_Destroy(nPipeId);
     if (0 != axRet) {
-        COMM_ISP_PRT("[%u]:AX_ISP_Exit failed, ret=0x%x.\n", nPipeId, axRet);
+        W_LOGI("[%u]:AX_ISP_Exit failed, ret=0x%x.\n", nPipeId, axRet);
     }
 
     return axRet;
@@ -565,7 +565,7 @@ AX_S32 COMMON_ISP_SetAeToManual(AX_U8 nPipeId)
 
     axRet = AX_ISP_IQ_GetAeParam(nPipeId, &tIspAeParam);
     if (0 != axRet) {
-        COMM_ISP_PRT("AX_ISP_IQ_GetAeParam failed, ret=0x%x.\n", axRet);
+        W_LOGI("AX_ISP_IQ_GetAeParam failed, ret=0x%x.\n", axRet);
         return -1;
     }
 
@@ -573,7 +573,7 @@ AX_S32 COMMON_ISP_SetAeToManual(AX_U8 nPipeId)
 
     axRet = AX_ISP_IQ_SetAeParam(nPipeId, &tIspAeParam);
     if (0 != axRet) {
-        COMM_ISP_PRT("AX_ISP_IQ_SetAeParam failed, nRet = 0x%x.\n", axRet);
+        W_LOGI("AX_ISP_IQ_SetAeParam failed, nRet = 0x%x.\n", axRet);
         return -1;
     }
 
